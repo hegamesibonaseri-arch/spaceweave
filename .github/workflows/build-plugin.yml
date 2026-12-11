@@ -33,6 +33,21 @@ jobs:
           }
           Write-Host "Found $($files.Count) cutaway assets."
 
+      - name: Add Visual Studio CMake to PATH
+        shell: powershell
+        run: |
+          if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            if (Test-Path $vswhere) {
+              $vsPath = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property installationPath
+              $cmakeBin = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+              if (Test-Path $cmakeBin) {
+                Add-Content -Path $env:GITHUB_PATH -Value $cmakeBin
+                Write-Host "Added CMake to PATH: $cmakeBin"
+              }
+            }
+          }
+
       - name: Configure CMake (Release)
         shell: powershell
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
