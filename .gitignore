@@ -1,0 +1,22 @@
+# Build outputs
+build/
+cmake-build-*/
+out/
+*.vst3
+*.component
+*.aaxplugin
+
+# IDE & OS artifacts
+.vscode/
+.idea/
+.vs/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Keep bundled cutaway images tracked in Git
+!assets/
+!assets/cutaways/
+!assets/cutaways/*.jpg

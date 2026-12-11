@@ -1,0 +1,77 @@
+name: Build & Validate Spaceweave Plugin
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Verify Cutaway Assets Exist
+        shell: bash
+        run: |
+          echo "Checking bundled 2D cutaway assets..."
+          ls -la assets/cutaways/
+          COUNT=$(ls -1 assets/cutaways/cutaway_*.jpg | wc -l)
+          if [ "$COUNT" -lt 10 ]; then
+            echo "Expected 10 cutaway JPEG images in assets/cutaways/, found $COUNT"
+            exit 1
+          fi
+
+      - name: Configure CMake (Release)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build SPACEWEAVE (VST3 / AU / Standalone + DSP Unit Tests)
+        run: cmake --build build --config Release --parallel
+
+      - name: Run C++17 DSP & RT60 Unit Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Run pluginval (Strictness Level 5, VST3 + AU) - macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          curl -L https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip -o pluginval.zip
+          unzip -q pluginval.zip -d pluginval_bin
+          ./pluginval_bin/pluginval.app/Contents/MacOS/pluginval \
+            --strictness-level 5 \
+            --validate-in-process \
+            --skip-gui-tests \
+            "build/Spaceweave_artefacts/Release/VST3/SPACEWEAVE.vst3"
+          ./pluginval_bin/pluginval.app/Contents/MacOS/pluginval \
+            --strictness-level 5 \
+            --validate-in-process \
+            --skip-gui-tests \
+            "build/Spaceweave_artefacts/Release/AU/SPACEWEAVE.component"
+
+      - name: Run pluginval (Strictness Level 5) - Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip" -OutFile "pluginval.zip"
+          Expand-Archive -Path "pluginval.zip" -DestinationPath "pluginval_bin"
+          & ".\pluginval_bin\pluginval.exe" `
+            --strictness-level 5 `
+            --validate-in-process `
+            --skip-gui-tests `
+            "build\Spaceweave_artefacts\Release\VST3\SPACEWEAVE.vst3"
+
+      - name: Upload Built Plugin Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SPACEWEAVE-${{ matrix.os }}
+          path: build/Spaceweave_artefacts/Release/
