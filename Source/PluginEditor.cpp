@@ -8,14 +8,14 @@ constexpr float kBaseHeight = 620.0f;
 } // namespace
 
 // ============================================================================
-// Machined-Aluminum Rotary Encoder LookAndFeel
+// Machined-Aluminum Rotary Encoder & Hardware Push-Button LookAndFeel
 // ============================================================================
 SpaceweaveLookAndFeel::SpaceweaveLookAndFeel()
 {
-    setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF1A222E));
-    setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF2B3E52));
-    setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF9CB0C7));
-    setColour(juce::TextButton::textColourOnId, juce::Colour(0xFFF5B942));
+    setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF1D232C));
+    setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFF5B942));
+    setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFB4C4D6));
+    setColour(juce::TextButton::textColourOnId, juce::Colour(0xFF12161C));
     setColour(juce::ToggleButton::textColourId, juce::Colour(0xFFE2ECF6));
 }
 
@@ -23,48 +23,175 @@ void SpaceweaveLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, in
                                              float sliderPos, float rotaryStartAngle,
                                              float rotaryEndAngle, juce::Slider& slider)
 {
-    const float radius = static_cast<float>(juce::jmin(width, height)) * 0.39f;
+    const float radius = static_cast<float>(juce::jmin(width, height)) * 0.37f;
     const float cx = static_cast<float>(x) + static_cast<float>(width) * 0.5f;
     const float cy = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
     const float angle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
 
     const bool isGold = slider.getProperties().getWithDefault("goldAccent", false);
     const juce::Colour accent = isGold ? juce::Colour(0xFFF5B942) : juce::Colour(0xFF38BDF8);
+    const float arcR = radius + 6.5f;
 
-    // Outer recessed LED arc track
+    // Recessed LED channel well
     juce::Path bgArc;
-    bgArc.addCentredArc(cx, cy, radius + 6.5f, radius + 6.5f, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
-    g.setColour(juce::Colour(0xFF111417));
-    g.strokePath(bgArc, juce::PathStrokeType(4.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    bgArc.addCentredArc(cx, cy, arcR, arcR, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
+    g.setColour(juce::Colour(0xFF0A0D12));
+    g.strokePath(bgArc, juce::PathStrokeType(5.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour(juce::Colours::white.withAlpha(0.06f));
+    g.strokePath(bgArc, juce::PathStrokeType(1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    // Active illuminated LED arc (dual-pass glow without blur)
-    juce::Path valArc;
-    valArc.addCentredArc(cx, cy, radius + 6.5f, radius + 6.5f, 0.0f, rotaryStartAngle, angle, true);
-    g.setColour(accent.withAlpha(0.28f));
-    g.strokePath(valArc, juce::PathStrokeType(7.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setColour(accent);
-    g.strokePath(valArc, juce::PathStrokeType(3.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    // Active illuminated LED arc (soft outer bloom + crisp core)
+    if (sliderPos > 0.001f)
+    {
+        juce::Path valArc;
+        valArc.addCentredArc(cx, cy, arcR, arcR, 0.0f, rotaryStartAngle, angle, true);
+        g.setColour(accent.withAlpha(0.16f));
+        g.strokePath(valArc, juce::PathStrokeType(11.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(accent.withAlpha(0.36f));
+        g.strokePath(valArc, juce::PathStrokeType(6.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(accent.brighter(0.25f));
+        g.strokePath(valArc, juce::PathStrokeType(3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
 
-    // Machined aluminum knob cap
-    juce::ColourGradient capGrad(juce::Colour(0xFF566374), cx - radius * 0.4f, cy - radius * 0.5f,
-                                 juce::Colour(0xFF171D26), cx + radius * 0.5f, cy + radius * 0.6f, false);
+    // 3D cast drop shadow under knob body
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.fillEllipse(cx - radius + 1.5f, cy - radius + 3.5f, radius * 2.0f, radius * 2.0f);
+
+    // Dark anodized knurled skirt
+    const float skirtR = radius * 1.03f;
+    g.setColour(juce::Colour(0xFF14181F));
+    g.fillEllipse(cx - skirtR, cy - skirtR, skirtR * 2.0f, skirtR * 2.0f);
+
+    // Machined brushed-aluminum 3D cap
+    juce::ColourGradient capGrad(juce::Colour(0xFF8C99A8), cx - radius * 0.55f, cy - radius * 0.65f,
+                                 juce::Colour(0xFF1F2630), cx + radius * 0.60f, cy + radius * 0.65f, false);
+    capGrad.addColour(0.45, juce::Colour(0xFF4F5B69));
     g.setGradientFill(capGrad);
     g.fillEllipse(cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
 
-    g.setColour(juce::Colours::white.withAlpha(0.20f));
-    g.drawEllipse(cx - radius, cy - radius, radius * 2.0f, radius * 2.0f, 1.2f);
+    // Specular chamfered outer rim
+    juce::ColourGradient rimGrad(juce::Colours::white.withAlpha(0.48f), cx - radius, cy - radius,
+                                 juce::Colours::black.withAlpha(0.55f), cx + radius, cy + radius, false);
+    g.setGradientFill(rimGrad);
+    g.drawEllipse(cx - radius + 0.6f, cy - radius + 0.6f, (radius - 0.6f) * 2.0f, (radius - 0.6f) * 2.0f, 1.3f);
 
-    // Inner recessed bevel
-    const float innerR = radius * 0.72f;
-    g.setColour(juce::Colour(0xFF1F2732));
+    // Inner spun-aluminum top face
+    const float innerR = radius * 0.78f;
+    juce::ColourGradient faceGrad(juce::Colour(0xFF6B7786), cx - innerR * 0.5f, cy - innerR * 0.5f,
+                                  juce::Colour(0xFF2B333E), cx + innerR * 0.6f, cy + innerR * 0.6f, false);
+    g.setGradientFill(faceGrad);
     g.fillEllipse(cx - innerR, cy - innerR, innerR * 2.0f, innerR * 2.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.14f));
+    g.drawEllipse(cx - innerR, cy - innerR, innerR * 2.0f, innerR * 2.0f, 0.9f);
 
-    // Indicator pointer line
+    // Machined pointer notch
     juce::Path pointer;
-    pointer.addRoundedRectangle(-2.0f, -radius + 3.0f, 4.0f, radius * 0.52f, 2.0f);
+    pointer.addRoundedRectangle(-1.8f, -radius + 2.5f, 3.6f, radius * 0.52f, 1.6f);
     pointer.applyTransform(juce::AffineTransform::rotation(angle).translated(cx, cy));
-    g.setColour(accent);
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.fillPath(pointer, juce::AffineTransform::translation(0.8f, 1.0f));
+    g.setColour(juce::Colour(0xFFF0F5FA));
     g.fillPath(pointer);
+}
+
+void SpaceweaveLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& button,
+                                                 const juce::Colour&,
+                                                 bool isHighlighted, bool isDown)
+{
+    auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
+    const bool isOn = button.getToggleState();
+    const float corner = 4.0f;
+
+    // Subtle recessed slot shadow
+    g.setColour(juce::Colours::black.withAlpha(0.50f));
+    g.fillRoundedRectangle(bounds.translated(0.0f, 1.2f), corner);
+
+    if (isOn)
+    {
+        // Backlit warm-gold hardware keycap (e.g., active Emotion Cue)
+        g.setColour(juce::Colour(0xFFF5B942).withAlpha(0.22f));
+        g.fillRoundedRectangle(bounds.expanded(1.5f), corner + 1.0f);
+
+        juce::ColourGradient onGrad(juce::Colour(0xFFFCD36A), bounds.getX(), bounds.getY(),
+                                    juce::Colour(0xFFE09524), bounds.getX(), bounds.getBottom(), false);
+        g.setGradientFill(onGrad);
+        g.fillRoundedRectangle(bounds, corner);
+
+        g.setColour(juce::Colours::white.withAlpha(0.45f));
+        g.drawRoundedRectangle(bounds.reduced(0.5f), corner, 1.0f);
+    }
+    else
+    {
+        const auto topCol = isDown ? juce::Colour(0xFF1A2028)
+                          : (isHighlighted ? juce::Colour(0xFF333C47) : juce::Colour(0xFF2A313B));
+        const auto botCol = isDown ? juce::Colour(0xFF12161C) : juce::Colour(0xFF171C24);
+
+        juce::ColourGradient offGrad(topCol, bounds.getX(), bounds.getY(),
+                                     botCol, bounds.getX(), bounds.getBottom(), false);
+        g.setGradientFill(offGrad);
+        g.fillRoundedRectangle(bounds, corner);
+
+        g.setColour(juce::Colours::white.withAlpha(isHighlighted ? 0.24f : 0.14f));
+        g.drawRoundedRectangle(bounds.reduced(0.5f), corner, 1.0f);
+    }
+}
+
+void SpaceweaveLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& button,
+                                           bool, bool)
+{
+    const bool isOn = button.getToggleState();
+    g.setFont(juce::FontOptions(juce::jlimit(9.5f, 12.5f, static_cast<float>(button.getHeight()) * 0.44f), juce::Font::bold));
+    g.setColour(isOn ? juce::Colour(0xFF14181F) : juce::Colour(0xFFD5E1EE));
+    g.drawFittedText(button.getButtonText(), button.getLocalBounds().reduced(4, 2),
+                     juce::Justification::centred, 1);
+}
+
+void SpaceweaveLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
+                                             bool isHighlighted, bool isDown)
+{
+    auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
+    const bool isOn = button.getToggleState();
+    const bool isBypass = button.getButtonText().containsIgnoreCase("BYPASS");
+    const float corner = 4.0f;
+
+    g.setColour(juce::Colours::black.withAlpha(0.50f));
+    g.fillRoundedRectangle(bounds.translated(0.0f, 1.2f), corner);
+
+    if (isOn)
+    {
+        const juce::Colour topCol = isBypass ? juce::Colour(0xFFF5B942) : juce::Colour(0xFF67D2FF);
+        const juce::Colour botCol = isBypass ? juce::Colour(0xFFD97706) : juce::Colour(0xFF28A4E0);
+
+        g.setColour(topCol.withAlpha(0.24f));
+        g.fillRoundedRectangle(bounds.expanded(1.5f), corner + 1.0f);
+
+        juce::ColourGradient onGrad(topCol, bounds.getX(), bounds.getY(),
+                                    botCol, bounds.getX(), bounds.getBottom(), false);
+        g.setGradientFill(onGrad);
+        g.fillRoundedRectangle(bounds, corner);
+
+        g.setColour(juce::Colours::white.withAlpha(0.45f));
+        g.drawRoundedRectangle(bounds.reduced(0.5f), corner, 1.0f);
+    }
+    else
+    {
+        const auto topCol = isDown ? juce::Colour(0xFF1A2028)
+                          : (isHighlighted ? juce::Colour(0xFF333C47) : juce::Colour(0xFF28303A));
+        const auto botCol = isDown ? juce::Colour(0xFF12161C) : juce::Colour(0xFF151A22);
+
+        juce::ColourGradient offGrad(topCol, bounds.getX(), bounds.getY(),
+                                     botCol, bounds.getX(), bounds.getBottom(), false);
+        g.setGradientFill(offGrad);
+        g.fillRoundedRectangle(bounds, corner);
+
+        g.setColour(juce::Colours::white.withAlpha(isHighlighted ? 0.24f : 0.14f));
+        g.drawRoundedRectangle(bounds.reduced(0.5f), corner, 1.0f);
+    }
+
+    g.setFont(juce::FontOptions(juce::jlimit(9.5f, 12.0f, static_cast<float>(button.getHeight()) * 0.44f), juce::Font::bold));
+    g.setColour(isOn ? juce::Colour(0xFF0B1117) : juce::Colour(0xFFD5E1EE));
+    g.drawFittedText(button.getButtonText(), button.getLocalBounds().reduced(6, 2),
+                     juce::Justification::centred, 1);
 }
 
 // ============================================================================
@@ -575,27 +702,41 @@ void SpaceweaveAudioProcessorEditor::closeGraphModal()
 void SpaceweaveAudioProcessorEditor::drawLedMeter(juce::Graphics& g, juce::Rectangle<float> bounds,
                                                   float db, const juce::String& caption)
 {
-    g.setColour(juce::Colour(0xFF111417));
-    g.fillRoundedRectangle(bounds, 3.0f);
+    // Recessed dark meter well with metallic lip
+    auto well = bounds.withTrimmedBottom(15.0f);
+    g.setColour(juce::Colour(0xFF0A0D12));
+    g.fillRoundedRectangle(well, 3.5f);
+    g.setColour(juce::Colours::white.withAlpha(0.10f));
+    g.drawRoundedRectangle(well, 3.5f, 1.0f);
 
     const int segments = 18;
     const float norm = juce::jlimit(0.0f, 1.0f, (db + 48.0f) / 48.0f);
     const int litCount = static_cast<int>(std::round(norm * static_cast<float>(segments)));
-    const float segH = (bounds.getHeight() - 18.0f) / static_cast<float>(segments);
+    const float segH = (well.getHeight() - 6.0f) / static_cast<float>(segments);
 
     for (int s = 0; s < segments; ++s)
     {
-        const float y = bounds.getBottom() - 16.0f - static_cast<float>(s + 1) * segH;
+        const float y = well.getBottom() - 3.0f - static_cast<float>(s + 1) * segH;
         const bool lit = s < litCount;
         juce::Colour col = (s >= 15) ? juce::Colour(0xFFF5B942)
-                         : (s >= 12) ? juce::Colour(0xFF34D399)
+                         : (s >= 11) ? juce::Colour(0xFF34D399)
                                      : juce::Colour(0xFF38BDF8);
-        g.setColour(lit ? col : col.withAlpha(0.12f));
-        g.fillRoundedRectangle(bounds.getX() + 3.0f, y + 1.0f, bounds.getWidth() - 6.0f, segH - 2.0f, 1.5f);
+        if (lit)
+        {
+            g.setColour(col.withAlpha(0.28f));
+            g.fillRoundedRectangle(well.getX() + 2.0f, y + 0.5f, well.getWidth() - 4.0f, segH - 1.0f, 1.8f);
+            g.setColour(col.brighter(0.18f));
+            g.fillRoundedRectangle(well.getX() + 3.5f, y + 1.2f, well.getWidth() - 7.0f, segH - 2.4f, 1.2f);
+        }
+        else
+        {
+            g.setColour(col.withAlpha(0.11f));
+            g.fillRoundedRectangle(well.getX() + 3.5f, y + 1.2f, well.getWidth() - 7.0f, segH - 2.4f, 1.2f);
+        }
     }
 
-    g.setColour(juce::Colour(0xFF9CB0C7));
-    g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+    g.setColour(juce::Colour(0xFFB4C4D6));
+    g.setFont(juce::FontOptions(9.2f, juce::Font::bold));
     g.drawText(caption,
                juce::Rectangle<float>(bounds.getX(), bounds.getBottom() - 14.0f, bounds.getWidth(), 13.0f),
                juce::Justification::centred);
@@ -609,30 +750,65 @@ void SpaceweaveAudioProcessorEditor::paint(juce::Graphics& g)
     {
         return { x * sx, y * sy, w * sx, h * sy };
     };
+    auto drawRackScrew = [&](float cx, float cy, float r)
+    {
+        const float rx = cx * sx;
+        const float ry = cy * sy;
+        const float rr = r * std::min(sx, sy);
+        g.setColour(juce::Colours::black.withAlpha(0.65f));
+        g.fillEllipse(rx - rr - 1.0f, ry - rr - 0.5f, (rr + 1.0f) * 2.0f, (rr + 1.0f) * 2.0f);
+        juce::ColourGradient sg(juce::Colour(0xFF4A5360), rx - rr, ry - rr,
+                                juce::Colour(0xFF151920), rx + rr, ry + rr, false);
+        g.setGradientFill(sg);
+        g.fillEllipse(rx - rr, ry - rr, rr * 2.0f, rr * 2.0f);
+        g.setColour(juce::Colour(0xFF0A0D12));
+        g.drawLine(rx - rr * 0.45f, ry, rx + rr * 0.45f, ry, 1.2f);
+        g.drawLine(rx, ry - rr * 0.45f, rx, ry + rr * 0.45f, 1.2f);
+    };
 
     // Brushed gunmetal rack faceplate
-    juce::ColourGradient bg(juce::Colour(0xFF1A2029), 0.0f, 0.0f,
-                            juce::Colour(0xFF0D1117), 0.0f, static_cast<float>(getHeight()), false);
+    juce::ColourGradient bg(juce::Colour(0xFF212833), 0.0f, 0.0f,
+                            juce::Colour(0xFF0E1218), 0.0f, static_cast<float>(getHeight()), false);
     g.setGradientFill(bg);
     g.fillAll();
 
-    // Header bar
+    // Subtle horizontal brushed-aluminum grain
+    g.setColour(juce::Colours::white.withAlpha(0.018f));
+    for (int y = 0; y < getHeight(); y += 3)
+        g.drawHorizontalLine(y, 0.0f, static_cast<float>(getWidth()));
+
+    // Header bar with glowing cyan light-pipe divider
     const float headerH = 54.0f * sy;
-    g.setColour(juce::Colour(0xFF0A0E14));
+    juce::ColourGradient headerGrad(juce::Colour(0xFF141A22), 0.0f, 0.0f,
+                                    juce::Colour(0xFF0B0F15), 0.0f, headerH, false);
+    g.setGradientFill(headerGrad);
     g.fillRect(0.0f, 0.0f, static_cast<float>(getWidth()), headerH);
-    g.setColour(juce::Colour(0xFF38BDF8).withAlpha(0.28f));
+
+    // Top metallic faceplate lip
+    g.setColour(juce::Colours::white.withAlpha(0.14f));
+    g.drawHorizontalLine(0, 0.0f, static_cast<float>(getWidth()));
+
+    // Glowing cyan accent strip under header
+    g.setColour(juce::Colour(0xFF38BDF8).withAlpha(0.22f));
+    g.fillRect(0.0f, headerH - 2.0f, static_cast<float>(getWidth()), 5.0f);
+    g.setColour(juce::Colour(0xFF5CD1FF).withAlpha(0.92f));
     g.drawHorizontalLine(juce::roundToInt(headerH), 0.0f, static_cast<float>(getWidth()));
+
+    drawRackScrew(10.0f, 27.0f, 4.2f);
+    drawRackScrew(kBaseWidth - 10.0f, 27.0f, 4.2f);
 
     g.setColour(juce::Colours::white);
     g.setFont(juce::FontOptions(18.0f * sy, juce::Font::bold));
-    g.drawText("SPACEWEAVE", S(20, 12, 160, 28), juce::Justification::left);
+    g.drawText("SPACEWEAVE", S(22, 12, 160, 28), juce::Justification::left);
 
     g.setColour(juce::Colour(0xFF38BDF8));
     g.setFont(juce::FontOptions(10.5f * sy, juce::Font::bold));
-    g.drawText("SCORING STAGE + HALL & EMOTION RIDER", S(162, 18, 300, 18), juce::Justification::left);
+    g.drawText("SCORING STAGE + HALL & EMOTION RIDER", S(164, 18, 300, 18), juce::Justification::left);
 
-    // Central 3D architectural viewport with smooth 150 ms crossfade
+    // Central 3D architectural viewport with recessed glass bezel
     const auto viewport = S(186.0f, 70.0f, 608.0f, 302.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.65f));
+    g.fillRoundedRectangle(viewport.expanded(3.0f), 9.0f);
     g.setColour(juce::Colours::black);
     g.fillRoundedRectangle(viewport, 7.0f);
 
@@ -646,8 +822,16 @@ void SpaceweaveAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawImage(currentCutawayImage, viewport, juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
     g.setOpacity(1.0f);
 
-    g.setColour(juce::Colour(0xFF38BDF8).withAlpha(0.45f));
-    g.drawRoundedRectangle(viewport, 7.0f, 1.5f);
+    // Subtle glass reflection & recessed metallic bezel
+    juce::ColourGradient glassSheen(juce::Colours::white.withAlpha(0.08f), viewport.getX(), viewport.getY(),
+                                    juce::Colours::transparentBlack, viewport.getX(), viewport.getY() + viewport.getHeight() * 0.35f, false);
+    g.setGradientFill(glassSheen);
+    g.fillRoundedRectangle(viewport, 7.0f);
+
+    g.setColour(juce::Colour(0xFF38BDF8).withAlpha(0.32f));
+    g.drawRoundedRectangle(viewport.expanded(1.0f), 8.0f, 1.5f);
+    g.setColour(juce::Colours::white.withAlpha(0.18f));
+    g.drawRoundedRectangle(viewport, 7.0f, 1.0f);
 
     // Top telemetry HUD inside viewport
     const auto& t = processor.getTelemetry();
@@ -672,25 +856,35 @@ void SpaceweaveAudioProcessorEditor::paint(juce::Graphics& g)
     drawLedMeter(g, S(834.0f, 70.0f, 22.0f, 302.0f), t.outLeftDb.load(std::memory_order_relaxed), "L");
     drawLedMeter(g, S(862.0f, 70.0f, 22.0f, 302.0f), t.outRightDb.load(std::memory_order_relaxed), "R");
 
-    // 6-Cue Emotion Rider Deck Bezel
+    // 6-Cue Emotion Rider Deck Bezel (dark anodized hardware strip)
     const auto cueDeck = S(18.0f, 386.0f, kBaseWidth - 36.0f, 48.0f);
-    g.setColour(juce::Colour(0xFF232220));
+    juce::ColourGradient cueGrad(juce::Colour(0xFF1C2128), cueDeck.getX(), cueDeck.getY(),
+                                 juce::Colour(0xFF12161C), cueDeck.getX(), cueDeck.getBottom(), false);
+    g.setGradientFill(cueGrad);
     g.fillRoundedRectangle(cueDeck, 6.0f);
-    g.setColour(juce::Colour(0xFFE5E2DC).withAlpha(0.22f));
+    g.setColour(juce::Colours::white.withAlpha(0.14f));
     g.drawRoundedRectangle(cueDeck, 6.0f, 1.0f);
+    drawRackScrew(10.0f, 410.0f, 4.0f);
+    drawRackScrew(kBaseWidth - 10.0f, 410.0f, 4.0f);
 
-    g.setColour(juce::Colour(0xFFE5E2DC));
+    g.setColour(juce::Colour(0xFFE2ECF6));
     g.setFont(juce::FontOptions(10.0f * sy, juce::Font::bold));
     g.drawText("6-CUE EMOTION RIDER", S(30.0f, 402.0f, 150.0f, 16.0f), juce::Justification::left);
 
-    // Bottom 7-knob conditioning bay with silkscreen range brackets
+    // Bottom 7-knob conditioning bay with silkscreen header & hardware bevel
     const auto strip = S(18.0f, 446.0f, kBaseWidth - 36.0f, 158.0f);
-    g.setColour(juce::Colour(0xFF262523));
+    juce::ColourGradient stripGrad(juce::Colour(0xFF1D222A), strip.getX(), strip.getY(),
+                                   juce::Colour(0xFF11151B), strip.getX(), strip.getBottom(), false);
+    g.setGradientFill(stripGrad);
     g.fillRoundedRectangle(strip, 7.0f);
-    g.setColour(juce::Colour(0xFFE5E2DC).withAlpha(0.24f));
+    g.setColour(juce::Colours::white.withAlpha(0.14f));
     g.drawRoundedRectangle(strip, 7.0f, 1.0f);
+    drawRackScrew(10.0f, 464.0f, 4.0f);
+    drawRackScrew(kBaseWidth - 10.0f, 464.0f, 4.0f);
+    drawRackScrew(10.0f, 592.0f, 4.0f);
+    drawRackScrew(kBaseWidth - 10.0f, 592.0f, 4.0f);
 
-    g.setColour(juce::Colour(0xFFE5E2DC));
+    g.setColour(juce::Colour(0xFFD5E1EE));
     g.setFont(juce::FontOptions(10.2f * sy, juce::Font::bold));
     g.drawText("SIGNAL CONDITIONING: 40Hz - 22kHz  //  PRE-HPF  ->  HI-SHELF  ->  DE-ESS (6.8K)  ->  PRE-DELAY  ->  4B DE-MUD  ->  LEAD DUCK",
                juce::Rectangle<float>(strip.getX() + 14.0f * sx, strip.getY() + 8.0f * sy,
