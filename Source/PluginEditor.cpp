@@ -283,9 +283,10 @@ void LevelingCurveModalComponent::paint(juce::Graphics& g)
 
     g.setColour(juce::Colour(0xFFF5B942));
     g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
-    g.drawText(juce::String::formatted("BAR %02d.%d (%d/%d)  |  %.1f BPM  |  %s",
-                                       currentBar, currentBeat, tl.getTimeSigNumerator(), tl.getTimeSigDenominator(), tl.getCurrentBpm(),
-                                       tl.getMode() == TimelineCurveEngine::Mode::LiveWrite ? "LIVE WRITE" : "READ / EDIT"),
+    const juce::String modeStr = (tl.getMode() == TimelineCurveEngine::Mode::LiveWrite) ? "LIVE WRITE" : "READ / EDIT";
+    g.drawText(juce::String::formatted("BAR %02d.%d (%d/%d)  |  %.1f BPM  |  ",
+                                       currentBar, currentBeat, tl.getTimeSigNumerator(), tl.getTimeSigDenominator(), tl.getCurrentBpm())
+               + modeStr,
                juce::Rectangle<float>(modalRect.getX() + 16.0f, modalRect.getY() + 34.0f, 340.0f, 18.0f),
                juce::Justification::left);
 
@@ -835,8 +836,8 @@ void SpaceweaveAudioProcessorEditor::paint(juce::Graphics& g)
 
     // Top telemetry HUD inside viewport
     const auto& t = processor.getTelemetry();
-    const juce::String hud = juce::String::formatted("%s   |   IN %+.1f   |   DE-ESS %.1f   |   RIDE %+.1f   |   DUCK %.1f dB",
-                                                     processor.getProgramName(activePresetIndex).toRawUTF8(),
+    const juce::String hud = processor.getProgramName(activePresetIndex)
+                           + juce::String::formatted("   |   IN %+.1f   |   DE-ESS %.1f   |   RIDE %+.1f   |   DUCK %.1f dB",
                                                      t.inputDb.load(std::memory_order_relaxed),
                                                      t.deEssGrDb.load(std::memory_order_relaxed),
                                                      t.rideDb.load(std::memory_order_relaxed),
