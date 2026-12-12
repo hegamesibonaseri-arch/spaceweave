@@ -63,7 +63,8 @@ public:
     static constexpr float  kInvSqrt8 = 0.35355339059327376f;
     static constexpr double kPiHall   = 3.14159265358979323846;
     static constexpr double kTwoPi    = 6.28318530717958647692;
-    static constexpr double kShelfFc  = 6500.0; // Acoustic reference crossover (Hz)
+    static constexpr double kShelfFc  = 6500.0; // Acoustic HF reference crossover (Hz)
+    static constexpr double kLowFc    = 250.0;  // Acoustic LF damping crossover (Hz)
 
     void prepare(double newSampleRate)
     {
@@ -75,6 +76,9 @@ public:
         };
         static constexpr std::array<double, kNumLines> kLfoRatesHz {
             0.17, 0.23, 0.29, 0.37, 0.41, 0.47, 0.53, 0.59
+        };
+        static constexpr std::array<double, kNumLines> kWanderRatesHz {
+            0.071, 0.083, 0.097, 0.109, 0.121, 0.133, 0.147, 0.161
         };
         static constexpr std::array<float, kNumLines> kBaseModExcursion {
             5.0f, 5.6f, 6.2f, 6.8f, 7.4f, 8.0f, 8.6f, 9.2f
@@ -98,6 +102,10 @@ public:
             const double inc = kTwoPi * kLfoRatesHz[k] / sampleRate;
             lfoCosInc[k] = std::cos(inc);
             lfoSinInc[k] = std::sin(inc);
+
+            const double wInc = kTwoPi * kWanderRatesHz[k] / sampleRate;
+            wanderCosInc[k] = std::cos(wInc);
+            wanderSinInc[k] = std::sin(wInc);
         }
         resetLfoPhases();
 
@@ -110,11 +118,11 @@ public:
         delayStorage.assign(kNumLines * lineStride, 0.0f);
         writeIndices.fill(0);
 
-        // Prepare 4 prime-snapped stereo input allpass diffusers in contiguous storage
-        static constexpr std::array<int, 4> kDiffPrimes48k { 149, 379, 173, 419 };
-        std::array<int, 4> chosenDiffs {};
+        // Prepare 8 prime-snapped stereo input allpass diffusers (4 per channel) for velvet transient onset
+        static constexpr std::array<int, 8> kDiffPrimes48k { 89, 149, 251, 379, 103, 173, 283, 419 };
+        std::array<int, 8> chosenDiffs {};
         size_t maxDiffNeed = 64;
-        for (size_t d = 0; d < 4; ++d)
+        for (size_t d = 0; d < 8; ++d)
         {
             const int scaled = static_cast<int>(std::lround(static_cast<double>(kDiffPrimes48k[d]) * srScale));
             const int primeD = detail::nearestDistinctPrime(scaled, chosenDiffs, d);
@@ -127,22 +135,27 @@ public:
             dStride <<= 1;
         diffStride = dStride;
         diffMask   = dStride - 1;
-        diffStorage.assign(4 * diffStride, 0.0f);
+        diffStorage.assign(8 * diffStride, 0.0f);
         diffWriteIdx.fill(0);
 
-        // Precompute bilinear high-shelf warping constant K = tan(pi * fc / fs)
+        // Precompute bilinear high-shelf (6.5 kHz) and low-shelf (250 Hz) warping constants
         shelfK = std::tan(kPiHall * std::min(kShelfFc, sampleRate * 0.42) / sampleRate);
         shelfA1 = static_cast<float>((shelfK - 1.0) / (shelfK + 1.0));
+        lowShelfK = std::tan(kPiHall * std::min(kLowFc, sampleRate * 0.25) / sampleRate);
+        lowShelfA1 = static_cast<float>((lowShelfK - 1.0) / (lowShelfK + 1.0));
 
         coeffSmoothAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.015 * sampleRate)));
         cachedRt60 = -1.0f;
         cachedDamp = -1.0f;
+        cachedLfMult = -1.0f;
 
-        setParameters(2.60f, 0.34f, 0.65f, 1.0f);
+        setParameters(2.60f, 0.34f, 0.65f, 1.0f, 0.72f, 0.62f);
         for (size_t k = 0; k < kNumLines; ++k)
         {
             shelfB0Cur[k] = shelfB0Tgt[k];
             shelfB1Cur[k] = shelfB1Tgt[k];
+            lowB0Cur[k]   = lowB0Tgt[k];
+            lowB1Cur[k]   = lowB1Tgt[k];
         }
         reset();
     }
@@ -155,6 +168,8 @@ public:
         diffWriteIdx.fill(0);
         shelfX1.fill(0.0f);
         shelfY1.fill(0.0f);
+        lowX1.fill(0.0f);
+        lowY1.fill(0.0f);
         loopApX1.fill(0.0f);
         loopApY1.fill(0.0f);
         resetLfoPhases();
@@ -163,7 +178,8 @@ public:
         bool coeffsOk = true;
         for (size_t k = 0; k < kNumLines; ++k)
         {
-            if (!std::isfinite(shelfB0Tgt[k]) || !std::isfinite(shelfB1Tgt[k]))
+            if (!std::isfinite(shelfB0Tgt[k]) || !std::isfinite(shelfB1Tgt[k])
+             || !std::isfinite(lowB0Tgt[k]) || !std::isfinite(lowB1Tgt[k]))
             {
                 coeffsOk = false;
                 break;
@@ -173,38 +189,53 @@ public:
         {
             cachedRt60 = -1.0f;
             cachedDamp = -1.0f;
-            setParameters(2.60f, 0.34f, modDepthTarget, widthTarget);
+            cachedLfMult = -1.0f;
+            setParameters(2.60f, 0.34f, modDepthTarget, widthTarget, 0.72f, diffGainTarget);
         }
         for (size_t k = 0; k < kNumLines; ++k)
         {
             shelfB0Cur[k] = shelfB0Tgt[k];
             shelfB1Cur[k] = shelfB1Tgt[k];
+            lowB0Cur[k]   = lowB0Tgt[k];
+            lowB1Cur[k]   = lowB1Tgt[k];
         }
     }
 
-    // Calibrates exact sample-rate-invariant RT60 and 6.5 kHz bilinear high-shelf.
-    // Cached so std::pow is skipped whenever parameters are unchanged.
-    void setParameters(float rt60Seconds, float hfDamping, float modDepth = 0.65f, float stereoWidth = 1.0f) noexcept
+    // Calibrates exact sample-rate-invariant RT60, 6.5 kHz HF shelf, 250 Hz LF damping shelf, and input diffusion.
+    void setParameters(float rt60Seconds, float hfDamping, float modDepth = 0.65f, float stereoWidth = 1.0f,
+                       float lfDecayMult = 0.72f, float diffusion = 0.62f, bool freeze = false) noexcept
     {
         const float safeRt60  = std::isfinite(rt60Seconds) ? rt60Seconds : 2.60f;
         const float safeDamp  = std::isfinite(hfDamping)   ? hfDamping   : 0.34f;
         const float safeMod   = std::isfinite(modDepth)    ? modDepth    : 0.65f;
         const float safeWidth = std::isfinite(stereoWidth) ? stereoWidth : 1.0f;
+        const float safeLf    = std::isfinite(lfDecayMult) ? lfDecayMult : 0.72f;
+        const float safeDiff  = std::isfinite(diffusion)   ? diffusion   : 0.62f;
 
         modDepthTarget = std::clamp(safeMod, 0.0f, 1.0f);
         widthTarget    = std::clamp(safeWidth, 0.0f, 1.0f);
+        diffGainTarget = std::clamp(safeDiff, 0.20f, 0.85f);
+        freezeActive   = freeze;
 
-        if (std::abs(safeRt60 - cachedRt60) < 1e-4f && std::abs(safeDamp - cachedDamp) < 1e-4f)
+        if (std::abs(safeRt60 - cachedRt60) < 1e-4f
+         && std::abs(safeDamp - cachedDamp) < 1e-4f
+         && std::abs(safeLf   - cachedLfMult) < 1e-4f
+         && freeze == cachedFreeze)
             return;
 
-        cachedRt60 = safeRt60;
-        cachedDamp = safeDamp;
+        cachedRt60   = safeRt60;
+        cachedDamp   = safeDamp;
+        cachedLfMult = safeLf;
+        cachedFreeze = freeze;
 
-        const double rt60 = std::clamp(static_cast<double>(safeRt60), 0.25, 8.0);
-        const double damp = std::clamp(static_cast<double>(safeDamp), 0.0, 0.95);
+        const double rt60   = freeze ? 120.0 : std::clamp(static_cast<double>(safeRt60), 0.25, 8.0);
+        const double damp   = freeze ? 0.05  : std::clamp(static_cast<double>(safeDamp), 0.0, 0.95);
+        const double lfMult = freeze ? 0.98  : std::clamp(static_cast<double>(safeLf), 0.30, 1.00);
         const double hfRt60 = std::max(0.10, rt60 * (1.00 - 0.72 * damp));
+        const double lfRt60 = std::max(0.12, rt60 * lfMult);
 
-        const double invKp1 = 1.0 / (shelfK + 1.0);
+        const double invKp1    = 1.0 / (shelfK + 1.0);
+        const double invLowKp1 = 1.0 / (lowShelfK + 1.0);
         for (size_t k = 0; k < kNumLines; ++k)
         {
             const double dSec = static_cast<double>(nominalDelaySamples[k]) / sampleRate;
@@ -212,9 +243,14 @@ public:
             const double gHf = std::min(gDc,    std::pow(10.0, -3.0 * dSec / hfRt60));
             const double alpha = gHf / std::max(1e-6, gDc);
 
-            // H(z) = gDc * ((K + alpha) + (K - alpha) z^-1) / ((K + 1) + (K - 1) z^-1)
             shelfB0Tgt[k] = static_cast<float>(gDc * (shelfK + alpha) * invKp1);
             shelfB1Tgt[k] = static_cast<float>(gDc * (shelfK - alpha) * invKp1);
+
+            // Unit-DC-relative low-shelf attenuation so lows decay at lfRt60 while mids stay at gDc
+            const double gLf = std::min(gDc, std::pow(10.0, -3.0 * dSec / lfRt60));
+            const double beta = gLf / std::max(1e-6, gDc); // <= 1.0
+            lowB0Tgt[k] = static_cast<float>((beta * lowShelfK + 1.0) * invLowKp1);
+            lowB1Tgt[k] = static_cast<float>((beta * lowShelfK - 1.0) * invLowKp1);
         }
     }
 
@@ -246,20 +282,27 @@ public:
             return;
 
         const float a1 = shelfA1;
+        const float lowA1 = lowShelfA1;
         const float smoothA = coeffSmoothAlpha;
         const float modD = modDepthTarget;
         const float width = widthTarget;
+        const float diffG1 = diffGainTarget;
+        const float diffG2 = diffGainTarget * 0.92f;
 
         for (int i = 0; i < numSamples; ++i)
         {
             ditherSign = -ditherSign;
             const float antiDenorm = ditherSign * 1.0e-18f;
 
-            // 1. 2-stage stereo Schroeder input diffusion
-            float inL = processDiffuser(0, left[i] + antiDenorm, 0.62f);
-            inL       = processDiffuser(1, inL, 0.58f);
-            float inR = processDiffuser(2, right[i] - antiDenorm, 0.62f);
-            inR       = processDiffuser(3, inR, 0.58f);
+            // 1. 4-stage stereo Schroeder input diffusion (Cinematic Rooms / 480L velvet onset)
+            float inL = processDiffuser(0, left[i] + antiDenorm, diffG1);
+            inL       = processDiffuser(1, inL, diffG2);
+            inL       = processDiffuser(2, inL, diffG1 * 0.88f);
+            inL       = processDiffuser(3, inL, diffG2 * 0.85f);
+            float inR = processDiffuser(4, right[i] - antiDenorm, diffG1);
+            inR       = processDiffuser(5, inR, diffG2);
+            inR       = processDiffuser(6, inR, diffG1 * 0.88f);
+            inR       = processDiffuser(7, inR, diffG2 * 0.85f);
 
             // 2. Read FDN lines: exact prime integer tap inside loop (0 dB HF loss)
             //    + unity-magnitude modulated 1st-order allpass + 6.5 kHz bilinear high-shelf
@@ -269,15 +312,23 @@ public:
 
             for (size_t k = 0; k < kNumLines; ++k)
             {
-                // Advance double-precision quadrature phasor LFO (0 std::sin calls!)
+                // Advance dual-rate Spin + Wander quadrature phasor LFOs (organic, non-periodic)
                 const double c = lfoCos[k];
                 const double s = lfoSin[k];
                 const double cNext = c * lfoCosInc[k] - s * lfoSinInc[k];
                 const double sNext = s * lfoCosInc[k] + c * lfoSinInc[k];
                 lfoCos[k] = cNext;
                 lfoSin[k] = sNext;
-                const float cNextF = static_cast<float>(cNext);
-                const float sNextF = static_cast<float>(sNext);
+
+                const double wc = wanderCos[k];
+                const double ws = wanderSin[k];
+                const double wcNext = wc * wanderCosInc[k] - ws * wanderSinInc[k];
+                const double wsNext = ws * wanderCosInc[k] + wc * wanderSinInc[k];
+                wanderCos[k] = wcNext;
+                wanderSin[k] = wsNext;
+
+                const float cNextF = static_cast<float>(0.72 * cNext + 0.28 * wcNext);
+                const float sNextF = static_cast<float>(0.72 * sNext + 0.28 * wsNext);
 
                 const float* linePtr = delayStorage.data() + k * lineStride;
                 const size_t wi = writeIndices[k];
@@ -292,13 +343,19 @@ public:
                 loopApX1[k] = rawLoop;
                 loopApY1[k] = apOut;
 
-                // Sample-rate-invariant 1st-order bilinear high-shelf absorption
+                // Sample-rate-invariant 1st-order bilinear HF (6.5 kHz) + LF (250 Hz) absorption
                 shelfB0Cur[k] += smoothA * (shelfB0Tgt[k] - shelfB0Cur[k]);
                 shelfB1Cur[k] += smoothA * (shelfB1Tgt[k] - shelfB1Cur[k]);
+                lowB0Cur[k]   += smoothA * (lowB0Tgt[k]   - lowB0Cur[k]);
+                lowB1Cur[k]   += smoothA * (lowB1Tgt[k]   - lowB1Cur[k]);
 
-                const float yShelf = shelfB0Cur[k] * apOut + shelfB1Cur[k] * shelfX1[k] - a1 * shelfY1[k];
+                const float yHf = shelfB0Cur[k] * apOut + shelfB1Cur[k] * shelfX1[k] - a1 * shelfY1[k];
                 shelfX1[k] = apOut;
-                shelfY1[k] = yShelf;
+                shelfY1[k] = yHf;
+
+                const float yShelf = lowB0Cur[k] * yHf + lowB1Cur[k] * lowX1[k] - lowA1 * lowY1[k];
+                lowX1[k] = yHf;
+                lowY1[k] = yShelf;
                 loopTapped[k] = yShelf;
 
                 // Continuous modulated Hermite output tap outside feedback loop.
@@ -313,9 +370,10 @@ public:
             std::array<float, kNumLines> mixed = loopTapped;
             applyHadamard8(mixed);
 
-            // 4. Inject diffused stereo inputs into complementary FDN lines
-            const float injL = inL * 0.50f;
-            const float injR = inR * 0.50f;
+            // 4. Inject diffused stereo inputs into complementary FDN lines (muted when Freeze is active)
+            const float injScale = freezeActive ? 0.0f : 0.50f;
+            const float injL = inL * injScale;
+            const float injR = inR * injScale;
             mixed[0] += injL;  mixed[1] += injR;
             mixed[2] -= injL;  mixed[3] -= injR;
             mixed[4] += injL;  mixed[5] += injR;
@@ -356,6 +414,19 @@ public:
                 lfoCos[k] = 1.0;
                 lfoSin[k] = 0.0;
             }
+
+            const double wNormSq = wanderCos[k] * wanderCos[k] + wanderSin[k] * wanderSin[k];
+            if (std::isfinite(wNormSq) && wNormSq > 1e-12)
+            {
+                const double invW = 1.0 / std::sqrt(wNormSq);
+                wanderCos[k] *= invW;
+                wanderSin[k] *= invW;
+            }
+            else
+            {
+                wanderCos[k] = 1.0;
+                wanderSin[k] = 0.0;
+            }
         }
     }
 
@@ -364,8 +435,10 @@ public:
         for (size_t k = 0; k < kNumLines; ++k)
         {
             if (!std::isfinite(shelfX1[k]) || !std::isfinite(shelfY1[k])
+             || !std::isfinite(lowX1[k]) || !std::isfinite(lowY1[k])
              || !std::isfinite(loopApX1[k]) || !std::isfinite(loopApY1[k])
              || !std::isfinite(shelfB0Cur[k]) || !std::isfinite(shelfB1Cur[k])
+             || !std::isfinite(lowB0Cur[k]) || !std::isfinite(lowB1Cur[k])
              || !std::isfinite(lfoCos[k]) || !std::isfinite(lfoSin[k]))
                 return false;
         }
@@ -382,6 +455,10 @@ private:
             const double phase0 = std::fmod(static_cast<double>(k) * 2.399963229728653, kTwoPi);
             lfoCos[k] = std::cos(phase0);
             lfoSin[k] = std::sin(phase0);
+
+            const double wPhase0 = std::fmod(static_cast<double>(k) * 1.618033988749895 + 0.7, kTwoPi);
+            wanderCos[k] = std::cos(wPhase0);
+            wanderSin[k] = std::sin(wPhase0);
         }
     }
 
@@ -424,11 +501,17 @@ private:
     double sampleRate = 48000.0;
     double shelfK = 0.453;
     float shelfA1 = -0.376f;
+    double lowShelfK = 0.0163;
+    float lowShelfA1 = -0.968f;
     float coeffSmoothAlpha = 0.0014f;
     float modDepthTarget = 0.65f;
     float widthTarget = 1.0f;
+    float diffGainTarget = 0.62f;
     float cachedRt60 = -1.0f;
     float cachedDamp = -1.0f;
+    float cachedLfMult = -1.0f;
+    bool freezeActive = false;
+    bool cachedFreeze = false;
     float ditherSign = 1.0f;
 
     std::vector<float> delayStorage;
@@ -443,17 +526,24 @@ private:
     std::array<double, kNumLines> lfoSin {};
     std::array<double, kNumLines> lfoCosInc {};
     std::array<double, kNumLines> lfoSinInc {};
+    std::array<double, kNumLines> wanderCos {};
+    std::array<double, kNumLines> wanderSin {};
+    std::array<double, kNumLines> wanderCosInc {};
+    std::array<double, kNumLines> wanderSinInc {};
 
     std::array<float, kNumLines> shelfB0Tgt {}, shelfB1Tgt {};
     std::array<float, kNumLines> shelfB0Cur {}, shelfB1Cur {};
     std::array<float, kNumLines> shelfX1 {}, shelfY1 {};
+    std::array<float, kNumLines> lowB0Tgt {}, lowB1Tgt {};
+    std::array<float, kNumLines> lowB0Cur {}, lowB1Cur {};
+    std::array<float, kNumLines> lowX1 {}, lowY1 {};
     std::array<float, kNumLines> loopApX1 {}, loopApY1 {};
 
     std::vector<float> diffStorage;
     size_t diffStride = 512;
     size_t diffMask   = 511;
-    std::array<size_t, 4> diffDelays {};
-    std::array<size_t, 4> diffWriteIdx {};
+    std::array<size_t, 8> diffDelays {};
+    std::array<size_t, 8> diffWriteIdx {};
 };
 
 } // namespace spaceweave

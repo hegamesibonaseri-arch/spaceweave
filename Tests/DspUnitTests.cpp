@@ -12,6 +12,8 @@
 #include "RealtimeFilters.h"
 #include "ModulatedFdnHall.h"
 #include "StageRoomEngine.h"
+#include "DattorroPlateEngine.h"
+#include "CreativeEffectsEngine.h"
 
 namespace
 {
@@ -599,6 +601,82 @@ void testAuditHardeningAndNanParameters()
     std::printf("[PASS] Audit hardening: fastExp2/Filter/Reverb NaN resilience, SR down-switch & reset determinism\n");
 }
 
+void testPlateDelayShimmerAndLfDamping()
+{
+    const double sr = 48000.0;
+    const size_t N = 24000;
+
+    // 1. Dattorro Figure-8 Plate: non-zero stereo decorrelated tail + finite state
+    spaceweave::DattorroPlateEngine plate;
+    plate.prepare(sr);
+    plate.setParameters(2.0f, 0.35f, 0.55f, 1.0f, 0.70f, 0.65f);
+    std::vector<float> pL(N, 0.0f), pR(N, 0.0f);
+    pL[0] = 1.0f; pR[0] = 1.0f;
+    plate.processStereo(pL.data(), pR.data(), static_cast<int>(N));
+    double eL = 0.0, eR = 0.0;
+    for (size_t i = 0; i < N; ++i)
+    {
+        check(std::isfinite(pL[i]) && std::isfinite(pR[i]), "DattorroPlate non-finite output");
+        eL += static_cast<double>(pL[i]) * pL[i];
+        eR += static_cast<double>(pR[i]) * pR[i];
+    }
+    check(plate.isFinite() && eL > 0.05 && eR > 0.05, "DattorroPlate produced silent or invalid tail");
+
+    // 2. Parallel BPM-Synced Stereo Delay
+    spaceweave::StereoDelayEngine delay;
+    delay.prepare(sr);
+    std::vector<float> inL(N, 0.0f), inR(N, 0.0f), outL(N, 0.0f), outR(N, 0.0f);
+    inL[0] = 0.8f; inR[0] = 0.8f;
+    delay.processStereoAdd(inL.data(), inR.data(), outL.data(), outR.data(), static_cast<int>(N), 120.0, 0.5f);
+    double dE = 0.0;
+    for (size_t i = 0; i < N; ++i)
+    {
+        check(std::isfinite(outL[i]) && std::isfinite(outR[i]), "StereoDelay non-finite output");
+        dE += static_cast<double>(outL[i]) * outL[i] + static_cast<double>(outR[i]) * outR[i];
+    }
+    check(delay.isFinite() && dE > 0.01, "StereoDelay produced silent output");
+
+    // 3. Wet-Only +12st Shimmer Layer
+    spaceweave::ShimmerEngine shimmer;
+    shimmer.prepare(sr);
+    std::vector<float> sL(4096, 0.0f), sR(4096, 0.0f);
+    for (size_t i = 0; i < sL.size(); ++i)
+        sL[i] = sR[i] = 0.25f * static_cast<float>(std::sin(2.0 * kPiTest * 440.0 * static_cast<double>(i) / sr));
+    shimmer.processStereoAdd(sL.data(), sR.data(), static_cast<int>(sL.size()), 0.5f);
+    for (size_t i = 0; i < sL.size(); ++i)
+        check(std::isfinite(sL[i]) && std::isfinite(sR[i]), "ShimmerEngine non-finite output");
+    check(shimmer.isFinite(), "ShimmerEngine state non-finite");
+
+    // 4. Freeze hold stability on Hall & Plate + Delay Sync subdivisions
+    spaceweave::ModulatedFdnHall freezeHall;
+    freezeHall.prepare(sr);
+    freezeHall.setParameters(2.4f, 0.35f, 0.65f, 1.0f, 0.72f, 0.65f, false);
+    std::vector<float> fL(4800, 0.0f), fR(4800, 0.0f);
+    fL[0] = 1.0f; fR[0] = -1.0f;
+    freezeHall.processStereo(fL.data(), fR.data(), 4800);
+    freezeHall.setParameters(2.4f, 0.35f, 0.65f, 1.0f, 0.72f, 0.65f, true);
+    std::fill(fL.begin(), fL.end(), 0.0f);
+    std::fill(fR.begin(), fR.end(), 0.0f);
+    freezeHall.processStereo(fL.data(), fR.data(), 4800);
+    double freezeE = 0.0;
+    for (size_t i = 0; i < fL.size(); ++i)
+    {
+        check(std::isfinite(fL[i]) && std::isfinite(fR[i]), "Freeze Hall non-finite");
+        freezeE += static_cast<double>(fL[i]) * fL[i];
+    }
+    check(freezeHall.isFinite() && freezeE > 1e-4, "Freeze Hall did not sustain tail");
+
+    for (int div = 0; div < 5; ++div)
+    {
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        delay.processStereoAdd(inL.data(), inR.data(), outL.data(), outR.data(), 2048, 120.0, 0.5f, div);
+        check(delay.isFinite(), "StereoDelay non-finite on sync subdivision");
+    }
+
+    std::printf("[PASS] Dattorro Plate, BPM-Synced Stereo Delay (5 divs), Shimmer +12st, Freeze & LF Damping\n");
+}
+
 } // namespace
 
 int main()
@@ -613,6 +691,7 @@ int main()
     testV6AlgorithmicUpgrades();
     testEdgeCaseBuffersAndDenormals();
     testAuditHardeningAndNanParameters();
+    testPlateDelayShimmerAndLfDamping();
     std::printf("=== ALL SPACEWEAVE v7 DSP TESTS PASSED ===\n");
     return 0;
 }

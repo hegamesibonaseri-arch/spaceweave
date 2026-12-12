@@ -16,7 +16,9 @@ out/
 Thumbs.db
 desktop.ini
 
-# Keep bundled cutaway images tracked in Git
+# Keep bundled cutaway images and starter IRs tracked in Git
 !assets/
 !assets/cutaways/
 !assets/cutaways/*.jpg
+!assets/irs/
+!assets/irs/*.wav

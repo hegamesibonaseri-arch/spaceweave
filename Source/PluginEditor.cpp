@@ -195,11 +195,28 @@ void SpaceweaveLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButt
 }
 
 // ============================================================================
-// Expandable Full-Window Leveling History & Manual Curve Editor Modal
+// Expandable & Detachable Leveling History & Manual Curve Editor
 // ============================================================================
+LevelingCurveWindow::LevelingCurveWindow(const juce::String& title, std::function<void()> onCloseCallback)
+    : DocumentWindow(title, juce::Colour(0xFF0A0E14), DocumentWindow::closeButton | DocumentWindow::maximiseButton),
+      onClose(std::move(onCloseCallback))
+{
+    setUsingNativeTitleBar(true);
+    setResizable(true, true);
+    setResizeLimits(680, 340, 2400, 1400);
+    setAlwaysOnTop(true);
+}
+
+void LevelingCurveWindow::closeButtonPressed()
+{
+    if (onClose)
+        onClose();
+}
+
 LevelingCurveModalComponent::LevelingCurveModalComponent(SpaceweaveAudioProcessor& proc,
-                                                         std::function<void()> onCloseCallback)
-    : processor(proc), onClose(std::move(onCloseCallback))
+                                                         std::function<void()> onCloseCallback,
+                                                         std::function<void()> onToggleDetachCallback)
+    : processor(proc), onClose(std::move(onCloseCallback)), onToggleDetach(std::move(onToggleDetachCallback))
 {
     setWantsKeyboardFocus(true);
 
@@ -208,6 +225,7 @@ LevelingCurveModalComponent::LevelingCurveModalComponent(SpaceweaveAudioProcesso
     addAndMakeVisible(barsBtn);
     addAndMakeVisible(smoothBtn);
     addAndMakeVisible(clearBtn);
+    addAndMakeVisible(detachBtn);
     addAndMakeVisible(closeBtn);
 
     modeLiveBtn.onClick = [this] { processor.getTimelineEngine().setMode(TimelineCurveEngine::Mode::LiveWrite); syncControlStates(); repaint(); };
@@ -222,6 +240,7 @@ LevelingCurveModalComponent::LevelingCurveModalComponent(SpaceweaveAudioProcesso
     };
     smoothBtn.onClick = [this] { smoothCurveBins(); };
     clearBtn.onClick  = [this] { clearCurveBins(); };
+    detachBtn.onClick = [this] { if (onToggleDetach) onToggleDetach(); };
     closeBtn.onClick  = [this] { if (onClose) onClose(); };
 
     syncControlStates();
@@ -229,6 +248,12 @@ LevelingCurveModalComponent::LevelingCurveModalComponent(SpaceweaveAudioProcesso
 }
 
 LevelingCurveModalComponent::~LevelingCurveModalComponent() { stopTimer(); }
+
+void LevelingCurveModalComponent::setDetachedState(bool detached)
+{
+    detachBtn.setButtonText(detached ? "DOCK" : "DETACH");
+    detachBtn.setToggleState(detached, juce::dontSendNotification);
+}
 
 void LevelingCurveModalComponent::syncControlStates()
 {
@@ -362,17 +387,19 @@ void LevelingCurveModalComponent::resized()
     auto modalRect = getLocalBounds().toFloat().reduced(14.0f);
     auto topBar = modalRect.removeFromTop(46.0f).reduced(12.0f, 8.0f);
 
-    closeBtn.setBounds(topBar.removeFromRight(140.0f).toNearestInt());
+    closeBtn.setBounds(topBar.removeFromRight(120.0f).toNearestInt());
     topBar.removeFromRight(6.0f);
-    clearBtn.setBounds(topBar.removeFromRight(92.0f).toNearestInt());
+    detachBtn.setBounds(topBar.removeFromRight(76.0f).toNearestInt());
     topBar.removeFromRight(6.0f);
-    smoothBtn.setBounds(topBar.removeFromRight(80.0f).toNearestInt());
+    clearBtn.setBounds(topBar.removeFromRight(86.0f).toNearestInt());
     topBar.removeFromRight(6.0f);
-    barsBtn.setBounds(topBar.removeFromRight(76.0f).toNearestInt());
+    smoothBtn.setBounds(topBar.removeFromRight(74.0f).toNearestInt());
     topBar.removeFromRight(6.0f);
-    modeReadBtn.setBounds(topBar.removeFromRight(94.0f).toNearestInt());
+    barsBtn.setBounds(topBar.removeFromRight(70.0f).toNearestInt());
     topBar.removeFromRight(6.0f);
-    modeLiveBtn.setBounds(topBar.removeFromRight(94.0f).toNearestInt());
+    modeReadBtn.setBounds(topBar.removeFromRight(88.0f).toNearestInt());
+    topBar.removeFromRight(6.0f);
+    modeLiveBtn.setBounds(topBar.removeFromRight(88.0f).toNearestInt());
 }
 
 void LevelingCurveModalComponent::sculptAtPoint(juce::Point<float> pt, bool isNewStroke)
@@ -466,19 +493,30 @@ SpaceweaveAudioProcessorEditor::SpaceweaveAudioProcessorEditor(SpaceweaveAudioPr
 
     auto& apvts = processor.getApvts();
     emotionCueRaw = apvts.getRawParameterValue("emotionCue");
+    engineModeRaw = apvts.getRawParameterValue("engineMode");
+    useIrStageRaw = apvts.getRawParameterValue("useIrStage");
+    delaySyncRaw  = apvts.getRawParameterValue("delaySync");
 
-    configureKnob(stageRoomSlider,  stageRoomLabel,  "STAGE ROOM",  false);
-    configureKnob(roomHallSlider,   roomHallLabel,   "ROOM / HALL", false);
-    configureKnob(hallDecaySlider,  hallDecayLabel,  "HALL DECAY",  true);
-    configureKnob(riderDepthSlider, riderDepthLabel, "RIDER DEPTH", true);
+    configureKnob(stageRoomSlider,  stageRoomLabel,  "STAGE ROOM",  false, "",    "stageRoom");
+    configureKnob(roomHallSlider,   roomHallLabel,   "ROOM / HALL", false, "",    "roomHallBlend");
+    configureKnob(hallDecaySlider,  hallDecayLabel,  "HALL DECAY",  true,  " s",  "hallDecay");
+    configureKnob(riderDepthSlider, riderDepthLabel, "RIDER DEPTH", true,  "",    "riderDepth");
 
-    configureKnob(preHpfSlider,   preHpfLabel,   "PRE-HPF",     false);
-    configureKnob(hiShelfSlider,  hiShelfLabel,  "HI-SHELF",    false);
-    configureKnob(deEssSlider,    deEssLabel,    "DE-ESS 6.8K", true);
-    configureKnob(preDelaySlider, preDelayLabel, "PRE-DELAY",   false);
-    configureKnob(deMudSlider,    deMudLabel,    "4B DE-MUD",   false);
-    configureKnob(leadDuckSlider, leadDuckLabel, "LEAD DUCK",   true);
-    configureKnob(wetMixSlider,   wetMixLabel,   "INSERT MIX",  false);
+    configureKnob(preHpfSlider,   preHpfLabel,   "PRE-HPF",     false, " Hz", "preHpfHz");
+    configureKnob(hiShelfSlider,  hiShelfLabel,  "HI-SHELF",    false, " dB", "hiShelfDb");
+    configureKnob(deEssSlider,    deEssLabel,    "DE-ESS 6.8K", true,  "",    "deEssAmount");
+    configureKnob(preDelaySlider, preDelayLabel, "PRE-DELAY",   false, " ms", "preDelayMs");
+    configureKnob(deMudSlider,    deMudLabel,    "4B DE-MUD",   false, "",    "deMudAmount");
+    configureKnob(leadDuckSlider, leadDuckLabel, "LEAD DUCK",   true,  "",    "leadDuck");
+    configureKnob(wetMixSlider,   wetMixLabel,   "INSERT MIX",  false, "",    "wetMix");
+
+    configureKnob(hfDampSlider,    hfDampLabel,    "HF DAMP",     false, "", "hallDamping");
+    configureKnob(lfDecaySlider,   lfDecayLabel,   "LF DECAY",    false, "", "lfDamping");
+    configureKnob(roomDepthSlider, roomDepthLabel, "STAGE DEPTH", false, "", "roomDepth");
+    configureKnob(bloomDiffSlider, bloomDiffLabel, "BLOOM",       true,  "", "bloomDiff");
+    configureKnob(widthSlider,     widthLabel,     "WIDTH",       false, "", "stereoWidth");
+    configureKnob(delayMixSlider,  delayMixLabel,  "DELAY MIX",   true,  "", "delayMix");
+    configureKnob(shimmerSlider,   shimmerLabel,   "SHIMMER",     true,  "", "shimmerAmount");
 
     stageRoomAtt  = std::make_unique<SliderAttachment>(apvts, "stageRoom",     stageRoomSlider);
     roomHallAtt   = std::make_unique<SliderAttachment>(apvts, "roomHallBlend", roomHallSlider);
@@ -492,6 +530,52 @@ SpaceweaveAudioProcessorEditor::SpaceweaveAudioProcessorEditor(SpaceweaveAudioPr
     deMudAtt    = std::make_unique<SliderAttachment>(apvts, "deMudAmount", deMudSlider);
     leadDuckAtt = std::make_unique<SliderAttachment>(apvts, "leadDuck",    leadDuckSlider);
     wetMixAtt   = std::make_unique<SliderAttachment>(apvts, "wetMix",      wetMixSlider);
+
+    hfDampAtt    = std::make_unique<SliderAttachment>(apvts, "hallDamping",   hfDampSlider);
+    lfDecayAtt   = std::make_unique<SliderAttachment>(apvts, "lfDamping",     lfDecaySlider);
+    roomDepthAtt = std::make_unique<SliderAttachment>(apvts, "roomDepth",     roomDepthSlider);
+    bloomDiffAtt = std::make_unique<SliderAttachment>(apvts, "bloomDiff",     bloomDiffSlider);
+    widthAtt     = std::make_unique<SliderAttachment>(apvts, "stereoWidth",   widthSlider);
+    delayMixAtt  = std::make_unique<SliderAttachment>(apvts, "delayMix",      delayMixSlider);
+    shimmerAtt   = std::make_unique<SliderAttachment>(apvts, "shimmerAmount", shimmerSlider);
+
+    for (size_t i = 0; i < engineModeBtns.size(); ++i)
+    {
+        engineModeBtns[i].setClickingTogglesState(false);
+        engineModeBtns[i].onClick = [this, idx = static_cast<int>(i)] { selectEngineMode(idx); };
+        addAndMakeVisible(engineModeBtns[i]);
+    }
+
+    bayCondBtn.setClickingTogglesState(false);
+    baySpaceBtn.setClickingTogglesState(false);
+    bayCondBtn.onClick  = [this] { setBottomBayPage(0); };
+    baySpaceBtn.onClick = [this] { setBottomBayPage(1); };
+    loadIrBtn.onClick   = [this] { promptLoadStageIr(); };
+    delaySyncBtn.onClick = [this] { cycleDelaySync(); };
+    abToggleBtn.onClick = [this]
+    {
+        processor.toggleAB();
+        abToggleBtn.setButtonText(processor.isSlotBActive() ? "B" : "A");
+        abToggleBtn.setToggleState(processor.isSlotBActive(), juce::dontSendNotification);
+        abCopyBtn.setButtonText(processor.isSlotBActive() ? "B>A" : "A>B");
+        repaint();
+    };
+    abCopyBtn.onClick = [this] { processor.copyActiveToOtherSlot(); };
+    savePresetBtn.onClick = [this] { promptSaveUserPreset(); };
+    loadPresetBtn.onClick = [this] { promptLoadUserPreset(); };
+
+    addAndMakeVisible(bayCondBtn);
+    addAndMakeVisible(baySpaceBtn);
+    addAndMakeVisible(loadIrBtn);
+    addAndMakeVisible(irStageBtn);
+    addAndMakeVisible(freezeBtn);
+    addAndMakeVisible(delaySyncBtn);
+    addAndMakeVisible(abToggleBtn);
+    addAndMakeVisible(abCopyBtn);
+    addAndMakeVisible(savePresetBtn);
+    addAndMakeVisible(loadPresetBtn);
+    irStageAtt = std::make_unique<ButtonAttachment>(apvts, "useIrStage", irStageBtn);
+    freezeAtt  = std::make_unique<ButtonAttachment>(apvts, "freeze", freezeBtn);
 
     for (size_t i = 0; i < emotionCueBtns.size(); ++i)
     {
@@ -525,6 +609,9 @@ SpaceweaveAudioProcessorEditor::SpaceweaveAudioProcessorEditor(SpaceweaveAudioPr
     lastRenderedPreset = activePresetIndex;
     currentCutawayImage = getCutawayImageForPreset(activePresetIndex);
     updateEmotionCueButtonStates();
+    updateEngineModeButtonStates();
+    updateDelaySyncButtonText();
+    setBottomBayPage(0);
 
     // Call setSize after configuring all child knobs/labels so resized() applies final scaled fonts & layout
     setSize(static_cast<int>(kBaseWidth), static_cast<int>(kBaseHeight));
@@ -534,16 +621,31 @@ SpaceweaveAudioProcessorEditor::SpaceweaveAudioProcessorEditor(SpaceweaveAudioPr
 SpaceweaveAudioProcessorEditor::~SpaceweaveAudioProcessorEditor()
 {
     stopTimer();
+    if (detachedGraphWindow != nullptr)
+    {
+        if (auto* c = detachedGraphWindow->getContentComponent())
+            c->setLookAndFeel(nullptr);
+        detachedGraphWindow.reset();
+    }
+    graphModal.reset();
     setLookAndFeel(nullptr);
 }
 
 void SpaceweaveAudioProcessorEditor::configureKnob(juce::Slider& slider, juce::Label& label,
-                                                   const juce::String& title, bool goldAccent)
+                                                   const juce::String& title, bool goldAccent,
+                                                   const juce::String& suffix, const juce::String& paramId)
 {
     slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 64, 16);
     slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     slider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xFFE2ECF6));
+    if (suffix.isNotEmpty())
+        slider.setTextValueSuffix(suffix);
+    if (paramId.isNotEmpty())
+    {
+        if (auto* param = processor.getApvts().getParameter(paramId))
+            slider.setDoubleClickReturnValue(true, static_cast<double>(param->convertFrom0to1(param->getDefaultValue())));
+    }
     slider.getProperties().set("goldAccent", goldAccent);
     addAndMakeVisible(slider);
 
@@ -590,11 +692,48 @@ void SpaceweaveAudioProcessorEditor::timerCallback()
         needsRepaint = true;
     }
 
+    int activeEngine = 0;
+    if (engineModeRaw != nullptr)
+    {
+        const float rawEng = engineModeRaw->load(std::memory_order_relaxed);
+        activeEngine = std::isfinite(rawEng) ? juce::jlimit(0, 2, juce::roundToInt(rawEng)) : 0;
+    }
+    if (activeEngine != lastRenderedEngine)
+    {
+        lastRenderedEngine = activeEngine;
+        updateEngineModeButtonStates();
+        needsRepaint = true;
+    }
+
+    const bool irActive = (useIrStageRaw != nullptr && useIrStageRaw->load(std::memory_order_relaxed) >= 0.5f)
+                          && processor.hasLoadedStageIr();
+    if (irActive != lastRenderedIrActive)
+    {
+        lastRenderedIrActive = irActive;
+        needsRepaint = true;
+    }
+
+    int curSync = 2;
+    if (delaySyncRaw != nullptr)
+    {
+        const float rs = delaySyncRaw->load(std::memory_order_relaxed);
+        curSync = std::isfinite(rs) ? juce::jlimit(0, 4, juce::roundToInt(rs)) : 2;
+    }
+    if (curSync != lastRenderedDelaySync)
+    {
+        lastRenderedDelaySync = curSync;
+        updateDelaySyncButtonText();
+    }
+
     const auto& t = processor.getTelemetry();
     const float inDb    = t.inputDb.load(std::memory_order_relaxed);
     const float outDb   = std::max(t.outLeftDb.load(std::memory_order_relaxed),
                                    t.outRightDb.load(std::memory_order_relaxed));
     const float deEssDb = t.deEssGrDb.load(std::memory_order_relaxed);
+    const float deMudDb = std::min({ t.deMudGrDb[0].load(std::memory_order_relaxed),
+                                     t.deMudGrDb[1].load(std::memory_order_relaxed),
+                                     t.deMudGrDb[2].load(std::memory_order_relaxed),
+                                     t.deMudGrDb[3].load(std::memory_order_relaxed) });
     const float rideDb  = t.rideDb.load(std::memory_order_relaxed);
     const float duckDb  = t.duckGrDb.load(std::memory_order_relaxed);
 
@@ -602,6 +741,7 @@ void SpaceweaveAudioProcessorEditor::timerCallback()
         || std::abs(inDb - lastRenderedInDb) > 0.15f
         || std::abs(outDb - lastRenderedOutDb) > 0.15f
         || std::abs(deEssDb - lastRenderedDeEssDb) > 0.10f
+        || std::abs(deMudDb - lastRenderedDeMudDb) > 0.10f
         || std::abs(rideDb - lastRenderedRideDb) > 0.10f
         || std::abs(duckDb - lastRenderedDuckDb) > 0.10f)
     {
@@ -609,6 +749,7 @@ void SpaceweaveAudioProcessorEditor::timerCallback()
         lastRenderedInDb = inDb;
         lastRenderedOutDb = outDb;
         lastRenderedDeEssDb = deEssDb;
+        lastRenderedDeMudDb = deMudDb;
         lastRenderedRideDb = rideDb;
         lastRenderedDuckDb = duckDb;
         needsRepaint = true;
@@ -656,6 +797,192 @@ void SpaceweaveAudioProcessorEditor::updateEmotionCueButtonStates()
         emotionCueBtns[i].setToggleState(static_cast<int>(i) == activeCue, juce::dontSendNotification);
 }
 
+void SpaceweaveAudioProcessorEditor::selectEngineMode(int modeIndex)
+{
+    if (auto* param = processor.getApvts().getParameter("engineMode"))
+    {
+        param->beginChangeGesture();
+        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(juce::jlimit(0, 2, modeIndex))));
+        param->endChangeGesture();
+    }
+    updateEngineModeButtonStates();
+}
+
+void SpaceweaveAudioProcessorEditor::updateEngineModeButtonStates()
+{
+    int activeEngine = 0;
+    if (engineModeRaw != nullptr)
+    {
+        const float rawEng = engineModeRaw->load(std::memory_order_relaxed);
+        activeEngine = std::isfinite(rawEng) ? juce::jlimit(0, 2, juce::roundToInt(rawEng)) : 0;
+    }
+
+    for (size_t i = 0; i < engineModeBtns.size(); ++i)
+        engineModeBtns[i].setToggleState(static_cast<int>(i) == activeEngine, juce::dontSendNotification);
+}
+
+void SpaceweaveAudioProcessorEditor::setBottomBayPage(int pageIndex)
+{
+    bottomBayPage = juce::jlimit(0, 1, pageIndex);
+    const bool showCond  = (bottomBayPage == 0);
+    const bool showSpace = (bottomBayPage == 1);
+
+    bayCondBtn.setToggleState(showCond, juce::dontSendNotification);
+    baySpaceBtn.setToggleState(showSpace, juce::dontSendNotification);
+
+    juce::Component* condComps[] = {
+        &preHpfSlider, &hiShelfSlider, &deEssSlider, &preDelaySlider, &deMudSlider, &leadDuckSlider, &wetMixSlider,
+        &preHpfLabel,  &hiShelfLabel,  &deEssLabel,  &preDelayLabel,  &deMudLabel,  &leadDuckLabel,  &wetMixLabel
+    };
+    juce::Component* spaceComps[] = {
+        &hfDampSlider, &lfDecaySlider, &roomDepthSlider, &bloomDiffSlider, &widthSlider, &delayMixSlider, &shimmerSlider,
+        &hfDampLabel,  &lfDecayLabel,  &roomDepthLabel,  &bloomDiffLabel,  &widthLabel,  &delayMixLabel,  &shimmerLabel
+    };
+
+    for (auto* c : condComps)  c->setVisible(showCond);
+    for (auto* c : spaceComps) c->setVisible(showSpace);
+    repaint();
+}
+
+void SpaceweaveAudioProcessorEditor::promptLoadStageIr()
+{
+    irFileChooser = std::make_unique<juce::FileChooser>("Select Scoring Stage Impulse Response (WAV / AIFF / FLAC)",
+                                                        juce::File {},
+                                                        "*.wav;*.aif;*.aiff;*.flac");
+    juce::Component::SafePointer<SpaceweaveAudioProcessorEditor> safeThis(this);
+    irFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                               [safeThis](const juce::FileChooser& fc)
+    {
+        if (safeThis == nullptr)
+            return;
+        const auto file = fc.getResult();
+        if (file.existsAsFile())
+        {
+            safeThis->processor.loadStageIrFile(file);
+            safeThis->repaint();
+        }
+    });
+}
+
+void SpaceweaveAudioProcessorEditor::promptSaveUserPreset()
+{
+    presetFileChooser = std::make_unique<juce::FileChooser>("Save SPACEWEAVE Preset (.swpreset)",
+                                                            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                                                            "*.swpreset");
+    juce::Component::SafePointer<SpaceweaveAudioProcessorEditor> safeThis(this);
+    presetFileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                   | juce::FileBrowserComponent::warnAboutOverwriting,
+                                   [safeThis](const juce::FileChooser& fc)
+    {
+        if (safeThis == nullptr)
+            return;
+        auto file = fc.getResult();
+        if (file != juce::File {})
+        {
+            if (!file.hasFileExtension(".swpreset"))
+                file = file.withFileExtension(".swpreset");
+            safeThis->processor.saveUserPreset(file);
+        }
+    });
+}
+
+void SpaceweaveAudioProcessorEditor::promptLoadUserPreset()
+{
+    presetFileChooser = std::make_unique<juce::FileChooser>("Load SPACEWEAVE Preset (.swpreset)",
+                                                            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                                                            "*.swpreset");
+    juce::Component::SafePointer<SpaceweaveAudioProcessorEditor> safeThis(this);
+    presetFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                   [safeThis](const juce::FileChooser& fc)
+    {
+        if (safeThis == nullptr)
+            return;
+        const auto file = fc.getResult();
+        if (file.existsAsFile())
+        {
+            safeThis->processor.loadUserPreset(file);
+            safeThis->repaint();
+        }
+    });
+}
+
+void SpaceweaveAudioProcessorEditor::cycleDelaySync()
+{
+    if (auto* param = processor.getApvts().getParameter("delaySync"))
+    {
+        int cur = 2;
+        if (delaySyncRaw != nullptr)
+        {
+            const float rs = delaySyncRaw->load(std::memory_order_relaxed);
+            cur = std::isfinite(rs) ? juce::jlimit(0, 4, juce::roundToInt(rs)) : 2;
+        }
+        const int next = (cur + 1) % 5;
+        param->beginChangeGesture();
+        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(next)));
+        param->endChangeGesture();
+        updateDelaySyncButtonText();
+    }
+}
+
+void SpaceweaveAudioProcessorEditor::updateDelaySyncButtonText()
+{
+    static constexpr const char* kSyncLabels[5] = { "1/16", "1/8", "1/8D", "1/4", "1/4D" };
+    int cur = 2;
+    if (delaySyncRaw != nullptr)
+    {
+        const float rs = delaySyncRaw->load(std::memory_order_relaxed);
+        cur = std::isfinite(rs) ? juce::jlimit(0, 4, juce::roundToInt(rs)) : 2;
+    }
+    delaySyncBtn.setButtonText(kSyncLabels[cur]);
+}
+
+bool SpaceweaveAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    for (const auto& f : files)
+    {
+        if (f.endsWithIgnoreCase(".wav") || f.endsWithIgnoreCase(".aif")
+         || f.endsWithIgnoreCase(".aiff") || f.endsWithIgnoreCase(".flac")
+         || f.endsWithIgnoreCase(".swpreset"))
+            return true;
+    }
+    return false;
+}
+
+void SpaceweaveAudioProcessorEditor::fileDragEnter(const juce::StringArray&, int, int)
+{
+    isDraggingFile = true;
+    repaint();
+}
+
+void SpaceweaveAudioProcessorEditor::fileDragExit(const juce::StringArray&)
+{
+    isDraggingFile = false;
+    repaint();
+}
+
+void SpaceweaveAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
+{
+    isDraggingFile = false;
+    for (const auto& f : files)
+    {
+        juce::File file(f);
+        if (!file.existsAsFile())
+            continue;
+        if (f.endsWithIgnoreCase(".swpreset"))
+        {
+            processor.loadUserPreset(file);
+            break;
+        }
+        if (f.endsWithIgnoreCase(".wav") || f.endsWithIgnoreCase(".aif")
+         || f.endsWithIgnoreCase(".aiff") || f.endsWithIgnoreCase(".flac"))
+        {
+            processor.loadStageIrFile(file);
+            break;
+        }
+    }
+    repaint();
+}
+
 juce::Image SpaceweaveAudioProcessorEditor::getCutawayImageForPreset(int index) const
 {
     switch (index)
@@ -676,10 +1003,67 @@ juce::Image SpaceweaveAudioProcessorEditor::getCutawayImageForPreset(int index) 
 
 void SpaceweaveAudioProcessorEditor::openGraphModal()
 {
+    if (detachedGraphWindow != nullptr)
+    {
+        detachedGraphWindow->toFront(true);
+        return;
+    }
+
     if (graphModal == nullptr)
     {
         juce::Component::SafePointer<SpaceweaveAudioProcessorEditor> safeThis(this);
-        graphModal = std::make_unique<LevelingCurveModalComponent>(processor, [safeThis]
+        graphModal = std::make_unique<LevelingCurveModalComponent>(
+            processor,
+            [safeThis]
+            {
+                juce::MessageManager::callAsync([safeThis]
+                {
+                    if (safeThis != nullptr)
+                        safeThis->closeGraphModal();
+                });
+            },
+            [safeThis]
+            {
+                juce::MessageManager::callAsync([safeThis]
+                {
+                    if (safeThis != nullptr)
+                        safeThis->toggleGraphDetached();
+                });
+            });
+        graphModal->setDetachedState(false);
+        addAndMakeVisible(*graphModal);
+        graphModal->setBounds(getLocalBounds());
+        graphModal->grabKeyboardFocus();
+    }
+}
+
+void SpaceweaveAudioProcessorEditor::toggleGraphDetached()
+{
+    juce::Component::SafePointer<SpaceweaveAudioProcessorEditor> safeThis(this);
+
+    if (detachedGraphWindow != nullptr)
+    {
+        // Re-dock back into the main plugin editor
+        auto* content = dynamic_cast<LevelingCurveModalComponent*>(detachedGraphWindow->getContentComponent());
+        if (content != nullptr)
+        {
+            detachedGraphWindow->clearContentComponent();
+            // Create a fresh docked modal sharing the same live TimelineCurveEngine state
+            detachedGraphWindow.reset();
+            openGraphModal();
+        }
+        else
+        {
+            detachedGraphWindow.reset();
+        }
+        return;
+    }
+
+    // Detach into a resizable, always-on-top floating OS window
+    graphModal.reset();
+    detachedGraphWindow = std::make_unique<LevelingCurveWindow>(
+        "SPACEWEAVE — Leveling History & Curve Editor",
+        [safeThis]
         {
             juce::MessageManager::callAsync([safeThis]
             {
@@ -687,14 +1071,44 @@ void SpaceweaveAudioProcessorEditor::openGraphModal()
                     safeThis->closeGraphModal();
             });
         });
-        addAndMakeVisible(*graphModal);
-        graphModal->setBounds(getLocalBounds());
-        graphModal->grabKeyboardFocus();
-    }
+
+    auto* floatingGraph = new LevelingCurveModalComponent(
+        processor,
+        [safeThis]
+        {
+            juce::MessageManager::callAsync([safeThis]
+            {
+                if (safeThis != nullptr)
+                    safeThis->closeGraphModal();
+            });
+        },
+        [safeThis]
+        {
+            juce::MessageManager::callAsync([safeThis]
+            {
+                if (safeThis != nullptr)
+                    safeThis->toggleGraphDetached();
+            });
+        });
+    floatingGraph->setLookAndFeel(&lnf);
+    floatingGraph->setDetachedState(true);
+    floatingGraph->setSize(960, 460);
+
+    detachedGraphWindow->setContentOwned(floatingGraph, true);
+    detachedGraphWindow->centreAroundComponent(this, 960, 460);
+    detachedGraphWindow->setVisible(true);
+    detachedGraphWindow->toFront(true);
+    repaint();
 }
 
 void SpaceweaveAudioProcessorEditor::closeGraphModal()
 {
+    if (detachedGraphWindow != nullptr)
+    {
+        if (auto* c = detachedGraphWindow->getContentComponent())
+            c->setLookAndFeel(nullptr);
+        detachedGraphWindow.reset();
+    }
     graphModal.reset();
     openGraphBtn.grabKeyboardFocus();
     repaint();
@@ -803,8 +1217,8 @@ void SpaceweaveAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText("SPACEWEAVE", S(22, 12, 160, 28), juce::Justification::left);
 
     g.setColour(juce::Colour(0xFF38BDF8));
-    g.setFont(juce::FontOptions(10.5f * sy, juce::Font::bold));
-    g.drawText("SCORING STAGE + HALL & EMOTION RIDER", S(164, 18, 300, 18), juce::Justification::left);
+    g.setFont(juce::FontOptions(10.0f * sy, juce::Font::bold));
+    g.drawText("STAGE + HALL & EMOTION RIDER", S(164, 18, 248, 18), juce::Justification::left);
 
     // Central 3D architectural viewport with recessed glass bezel
     const auto viewport = S(186.0f, 70.0f, 608.0f, 302.0f);
@@ -822,6 +1236,95 @@ void SpaceweaveAudioProcessorEditor::paint(juce::Graphics& g)
     if (currentCutawayImage.isValid())
         g.drawImage(currentCutawayImage, viewport, juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
     g.setOpacity(1.0f);
+
+    // Live Stereo IR Waveform Overlay when Custom IR Stage is active
+    const bool irActive = (useIrStageRaw != nullptr && useIrStageRaw->load(std::memory_order_relaxed) >= 0.5f)
+                          && processor.hasLoadedStageIr();
+    if (irActive)
+    {
+        const auto& irPrev = processor.getConvolutionStage().getPreview();
+        g.setColour(juce::Colour(0xC8070B12));
+        g.fillRoundedRectangle(viewport, 7.0f);
+
+        if (irPrev.valid)
+        {
+            const auto waveRect = viewport.reduced(22.0f * sx, 48.0f * sy);
+            const float midY = waveRect.getCentreY();
+            const float halfH = waveRect.getHeight() * 0.46f;
+
+            // Subtle reference gridlines
+            g.setColour(juce::Colours::white.withAlpha(0.08f));
+            g.drawHorizontalLine(juce::roundToInt(midY), waveRect.getX(), waveRect.getRight());
+            g.drawHorizontalLine(juce::roundToInt(midY - halfH * 0.5f), waveRect.getX(), waveRect.getRight());
+            g.drawHorizontalLine(juce::roundToInt(midY + halfH * 0.5f), waveRect.getX(), waveRect.getRight());
+
+            juce::Path pathL, fillL, pathR, fillR;
+            constexpr size_t kBins = spaceweave::ConvolutionStageEngine::kPreviewBins;
+            for (size_t b = 0; b < kBins; ++b)
+            {
+                const float x = waveRect.getX() + (static_cast<float>(b) / static_cast<float>(kBins - 1)) * waveRect.getWidth();
+                const float yL = midY - irPrev.peaksL[b] * halfH;
+                const float yR = midY + irPrev.peaksR[b] * halfH;
+                if (b == 0)
+                {
+                    pathL.startNewSubPath(x, yL);
+                    fillL.startNewSubPath(x, midY);
+                    fillL.lineTo(x, yL);
+                    pathR.startNewSubPath(x, yR);
+                    fillR.startNewSubPath(x, midY);
+                    fillR.lineTo(x, yR);
+                }
+                else
+                {
+                    pathL.lineTo(x, yL);
+                    fillL.lineTo(x, yL);
+                    pathR.lineTo(x, yR);
+                    fillR.lineTo(x, yR);
+                }
+            }
+            fillL.lineTo(waveRect.getRight(), midY);
+            fillL.closeSubPath();
+            fillR.lineTo(waveRect.getRight(), midY);
+            fillR.closeSubPath();
+
+            g.setColour(juce::Colour(0xFF38BDF8).withAlpha(0.24f));
+            g.fillPath(fillL);
+            g.setColour(juce::Colour(0xFF38BDF8));
+            g.strokePath(pathL, juce::PathStrokeType(1.8f));
+
+            g.setColour(juce::Colour(0xFFF5B942).withAlpha(0.22f));
+            g.fillPath(fillR);
+            g.setColour(juce::Colour(0xFFF5B942));
+            g.strokePath(pathR, juce::PathStrokeType(1.8f));
+
+            // Bottom-center IR info pill
+            const juce::String irBadge = "CUSTOM IR: " + irPrev.name
+                                       + juce::String::formatted("   |   %.2f s   |   %.1f kHz",
+                                                                 irPrev.durationSec,
+                                                                 irPrev.sampleRate * 0.001);
+            const auto pillRect = juce::Rectangle<float>(viewport.getX() + 62.0f * sx, viewport.getBottom() - 34.0f * sy,
+                                                         viewport.getWidth() - 124.0f * sx, 22.0f * sy);
+            g.setColour(juce::Colour(0xDD0B111A));
+            g.fillRoundedRectangle(pillRect, 4.0f);
+            g.setColour(juce::Colour(0xFF38BDF8).withAlpha(0.55f));
+            g.drawRoundedRectangle(pillRect, 4.0f, 1.0f);
+            g.setColour(juce::Colour(0xFFE2ECF6));
+            g.setFont(juce::FontOptions(10.0f * sy, juce::Font::bold));
+            g.drawText(irBadge, pillRect, juce::Justification::centred);
+        }
+    }
+
+    // Glowing Drag-and-Drop target frame when dragging IR or .swpreset over editor
+    if (isDraggingFile)
+    {
+        g.setColour(juce::Colour(0xCC06101B));
+        g.fillRoundedRectangle(viewport, 7.0f);
+        g.setColour(juce::Colour(0xFF38BDF8));
+        g.drawRoundedRectangle(viewport.reduced(4.0f), 6.0f, 2.5f);
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::FontOptions(15.0f * sy, juce::Font::bold));
+        g.drawText("DROP .WAV / .AIFF / .FLAC IR OR .SWPRESET HERE", viewport, juce::Justification::centred);
+    }
 
     // Subtle glass reflection & recessed metallic bezel
     juce::ColourGradient glassSheen(juce::Colours::white.withAlpha(0.08f), viewport.getX(), viewport.getY(),
@@ -887,10 +1390,40 @@ void SpaceweaveAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(juce::Colour(0xFFD5E1EE));
     g.setFont(juce::FontOptions(10.2f * sy, juce::Font::bold));
-    g.drawText("SIGNAL CONDITIONING: 40Hz - 22kHz  //  PRE-HPF  ->  HI-SHELF  ->  DE-ESS (6.8K)  ->  PRE-DELAY  ->  4B DE-MUD  ->  LEAD DUCK",
+    const juce::String bayTitle = (bottomBayPage == 0)
+        ? "SIGNAL CONDITIONING: PRE-HPF  ->  HI-SHELF  ->  DE-ESS (6.8K)  ->  PRE-DELAY  ->  4B DE-MUD  ->  LEAD DUCK"
+        : ("SPACE & CREATIVE FX: HF/LF DAMPING  ->  STAGE DEPTH  ->  BLOOM  ->  WIDTH  ->  SYNC DELAY  ->  SHIMMER"
+           + (processor.hasLoadedStageIr() ? ("   [IR: " + processor.getLoadedStageIrName() + "]") : juce::String()));
+    g.drawText(bayTitle,
                juce::Rectangle<float>(strip.getX() + 14.0f * sx, strip.getY() + 8.0f * sy,
-                                      strip.getWidth() - 28.0f * sx, 16.0f * sy),
+                                      strip.getWidth() - 390.0f * sx, 16.0f * sy),
                juce::Justification::left);
+
+    // Live Conditioning Activity Micro-LEDs on Page 0 (De-Ess, 4B De-Mud, Lead Duck)
+    if (bottomBayPage == 0)
+    {
+        auto drawActivityLed = [&](float xBase, float grDb, juce::Colour col)
+        {
+            const float intensity = juce::jlimit(0.0f, 1.0f, std::abs(grDb) / 6.0f);
+            const float lx = xBase * sx;
+            const float ly = 481.0f * sy;
+            const float lr = 3.2f * std::min(sx, sy);
+            if (intensity > 0.04f)
+            {
+                g.setColour(col.withAlpha(0.28f * intensity));
+                g.fillEllipse(lx - lr * 1.9f, ly - lr * 1.9f, lr * 3.8f, lr * 3.8f);
+            }
+            g.setColour(col.withAlpha(0.18f + 0.82f * intensity));
+            g.fillEllipse(lx - lr, ly - lr, lr * 2.0f, lr * 2.0f);
+        };
+        const float deMudMax = std::min({ t.deMudGrDb[0].load(std::memory_order_relaxed),
+                                          t.deMudGrDb[1].load(std::memory_order_relaxed),
+                                          t.deMudGrDb[2].load(std::memory_order_relaxed),
+                                          t.deMudGrDb[3].load(std::memory_order_relaxed) });
+        drawActivityLed(28.0f + 2.0f * 148.0f + 118.0f, t.deEssGrDb.load(std::memory_order_relaxed), juce::Colour(0xFFF5B942));
+        drawActivityLed(28.0f + 4.0f * 148.0f + 118.0f, deMudMax,                                    juce::Colour(0xFF38BDF8));
+        drawActivityLed(28.0f + 5.0f * 148.0f + 118.0f, t.duckGrDb.load(std::memory_order_relaxed),  juce::Colour(0xFFF5B942));
+    }
 }
 
 void SpaceweaveAudioProcessorEditor::resized()
@@ -902,10 +1435,20 @@ void SpaceweaveAudioProcessorEditor::resized()
         return juce::Rectangle<float>(x * sx, y * sy, w * sx, h * sy).toNearestInt();
     };
 
-    // Top bar controls
-    wetBusBtn.setBounds(R(560, 14, 130, 26));
-    bypassBtn.setBounds(R(700, 14, 90, 26));
-    openGraphBtn.setBounds(R(930, 12, 130, 30));
+    // Top bar controls (3-way Engine Selector + IR Loader + Bus/Bypass/Graph)
+    for (size_t i = 0; i < engineModeBtns.size(); ++i)
+        engineModeBtns[i].setBounds(R(418.0f + static_cast<float>(i) * 58.0f, 14.0f, 54.0f, 26.0f));
+    loadIrBtn.setBounds(R(600, 14, 68, 26));
+    irStageBtn.setBounds(R(672, 14, 78, 26));
+    wetBusBtn.setBounds(R(758, 14, 112, 26));
+    bypassBtn.setBounds(R(874, 14, 72, 26));
+    openGraphBtn.setBounds(R(950, 12, 112, 30));
+
+    // Bottom bay controls (Freeze, Delay Sync, Conditioning / Space & FX tabs)
+    freezeBtn.setBounds(R(686, 452, 70, 20));
+    delaySyncBtn.setBounds(R(760, 452, 62, 20));
+    bayCondBtn.setBounds(R(828, 452, 110, 20));
+    baySpaceBtn.setBounds(R(942, 452, 110, 20));
 
     // Left flanking knobs
     stageRoomLabel.setBounds(R(26, 70, 138, 16));
@@ -919,8 +1462,12 @@ void SpaceweaveAudioProcessorEditor::resized()
     riderDepthLabel.setBounds(R(908, 226, 146, 16));
     riderDepthSlider.setBounds(R(920, 244, 120, 122));
 
-    // Viewport preset steppers
+    // Viewport preset steppers + A/B Compare & User Preset Save/Load
     prevPresetBtn.setBounds(R(196, 336, 34, 26));
+    abToggleBtn.setBounds(R(236, 336, 32, 26));
+    abCopyBtn.setBounds(R(272, 336, 40, 26));
+    savePresetBtn.setBounds(R(652, 336, 44, 26));
+    loadPresetBtn.setBounds(R(700, 336, 44, 26));
     nextPresetBtn.setBounds(R(750, 336, 34, 26));
 
     // 6-Cue Emotion Rider buttons
@@ -930,9 +1477,11 @@ void SpaceweaveAudioProcessorEditor::resized()
     for (size_t i = 0; i < emotionCueBtns.size(); ++i)
         emotionCueBtns[i].setBounds(R(cueStartX + static_cast<float>(i) * (cueW + cueGap), 396.0f, cueW, 28.0f));
 
-    // Bottom 7-knob conditioning strip
+    // Bottom 7-knob conditioning & space/FX strips (shared coordinates, toggled by bottomBayPage)
     juce::Slider* stripSliders[] = { &preHpfSlider, &hiShelfSlider, &deEssSlider, &preDelaySlider, &deMudSlider, &leadDuckSlider, &wetMixSlider };
     juce::Label*  stripLabels[]  = { &preHpfLabel,  &hiShelfLabel,  &deEssLabel,  &preDelayLabel,  &deMudLabel,  &leadDuckLabel,  &wetMixLabel };
+    juce::Slider* spaceSliders[] = { &hfDampSlider, &lfDecaySlider, &roomDepthSlider, &bloomDiffSlider, &widthSlider, &delayMixSlider, &shimmerSlider };
+    juce::Label*  spaceLabels[]  = { &hfDampLabel,  &lfDecayLabel,  &roomDepthLabel,  &bloomDiffLabel,  &widthLabel,  &delayMixLabel,  &shimmerLabel };
     const float startX = 28.0f;
     const float stepX  = 148.0f;
     const float fontScale = std::min(sx, sy);
@@ -952,10 +1501,18 @@ void SpaceweaveAudioProcessorEditor::resized()
     for (int i = 0; i < 7; ++i)
     {
         const float fi = static_cast<float>(i);
+        const auto lblRect = R(startX + fi * stepX, 474.0f, 136.0f, 16.0f);
+        const auto sldRect = R(startX + fi * stepX + 16.0f, 490.0f, 104.0f, 104.0f);
+
         stripLabels[i]->setFont(stripFont);
-        stripLabels[i]->setBounds(R(startX + fi * stepX, 472.0f, 136.0f, 16.0f));
+        stripLabels[i]->setBounds(lblRect);
         stripSliders[i]->setTextBoxStyle(juce::Slider::TextBoxBelow, false, tbW, tbH);
-        stripSliders[i]->setBounds(R(startX + fi * stepX + 16.0f, 488.0f, 104.0f, 106.0f));
+        stripSliders[i]->setBounds(sldRect);
+
+        spaceLabels[i]->setFont(stripFont);
+        spaceLabels[i]->setBounds(lblRect);
+        spaceSliders[i]->setTextBoxStyle(juce::Slider::TextBoxBelow, false, tbW, tbH);
+        spaceSliders[i]->setBounds(sldRect);
     }
 
     if (graphModal != nullptr)

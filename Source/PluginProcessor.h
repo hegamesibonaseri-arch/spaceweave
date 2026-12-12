@@ -43,6 +43,19 @@ public:
     const TimelineCurveEngine& getTimelineEngine() const noexcept { return timelineEngine; }
     const spaceweave::TelemetrySnapshot& getTelemetry() const noexcept { return telemetry; }
 
+    bool loadStageIrFile(const juce::File& file);
+    void clearStageIr();
+    juce::String getLoadedStageIrName() const { return dspChain.getConvolutionStage().getLoadedIrName(); }
+    bool hasLoadedStageIr() const noexcept { return dspChain.getConvolutionStage().hasLoadedIr(); }
+    const spaceweave::ConvolutionStageEngine& getConvolutionStage() const noexcept { return dspChain.getConvolutionStage(); }
+
+    // Dual-Instance A/B Compare & User Preset (.swpreset) Save/Load
+    void toggleAB();
+    void copyActiveToOtherSlot();
+    bool isSlotBActive() const noexcept { return activeSlotB; }
+    bool saveUserPreset(const juce::File& file);
+    bool loadUserPreset(const juce::File& file);
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
 private:
@@ -58,7 +71,7 @@ private:
     std::atomic<int> pendingHostPresetNotify { -1 };
 
     juce::RangedAudioParameter* bypassParam = nullptr;
-    std::array<juce::RangedAudioParameter*, 13> presetParams {};
+    std::array<juce::RangedAudioParameter*, 20> presetParams {};
 
     std::atomic<float>* pStageRoom     = nullptr;
     std::atomic<float>* pRoomHallBlend = nullptr;
@@ -77,6 +90,19 @@ private:
     std::atomic<float>* pHallDamping   = nullptr;
     std::atomic<float>* pHallModDepth  = nullptr;
     std::atomic<float>* pStereoWidth   = nullptr;
+    std::atomic<float>* pEngineMode    = nullptr;
+    std::atomic<float>* pLfDamping     = nullptr;
+    std::atomic<float>* pRoomDepth     = nullptr;
+    std::atomic<float>* pBloomDiff     = nullptr;
+    std::atomic<float>* pDelayMix      = nullptr;
+    std::atomic<float>* pShimmerAmount = nullptr;
+    std::atomic<float>* pUseIrStage    = nullptr;
+    std::atomic<float>* pFreeze        = nullptr;
+    std::atomic<float>* pDelaySync     = nullptr;
+
+    juce::ValueTree slotAState;
+    juce::ValueTree slotBState;
+    bool activeSlotB = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SpaceweaveAudioProcessor)
 };

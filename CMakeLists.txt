@@ -69,6 +69,9 @@ target_sources(Spaceweave
         Source/RealtimeFilters.h
         Source/ModulatedFdnHall.h
         Source/StageRoomEngine.h
+        Source/DattorroPlateEngine.h
+        Source/CreativeEffectsEngine.h
+        Source/ConvolutionStageEngine.h
         Source/TimelineCurveEngine.h
 )
 

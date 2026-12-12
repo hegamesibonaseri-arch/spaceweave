@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>SPACEWEAVE v4 — Interactive User Manual &amp; Studio Reference</title>
+<title>SPACEWEAVE v8 — Interactive User Manual &amp; Studio Reference</title>
 <style>
   :root {
     --bg: #070a0f;
@@ -314,8 +314,8 @@
 
 <div class="topbar">
   <div class="brand">
-    <h1>SPACEWEAVE v4</h1>
-    <span>INTERACTIVE USER MANUAL // SCORING STAGE ROOM + 8x8 FDN HALL &amp; EMOTION RIDER</span>
+    <h1>SPACEWEAVE v8</h1>
+    <span>INTERACTIVE USER MANUAL // STAGE ROOM + HALL / PLATE / BLOOM, IR LOADER &amp; EMOTION RIDER</span>
   </div>
   <nav class="nav-links">
     <a href="#overview">1. OVERVIEW</a>
@@ -334,23 +334,24 @@
     <div>
       <h2>Cinematic Spatial Engine &amp; Automated Emotion Level Rider</h2>
       <p>
-        <strong>SPACEWEAVE v4</strong> unifies disparate orchestral sample libraries and close-miked vocals into one cohesive acoustic stage. Instead of relying on a single static reverb, it pairs a zero-latency <strong>16-Tap Stereo Early Reflection + 4×4 Householder Scoring Room</strong> with a sample-rate-invariant <strong>8×8 Modulated Hadamard FDN Hall</strong>—protected by ZDF pre-filtering, split-band sibilance de-essing, 4-band parallel RMS de-mud cleanup, and a DAW-synced 320-bin Emotion Level Rider.
+        <strong>SPACEWEAVE v8</strong> unifies disparate orchestral sample libraries and close-miked vocals into one cohesive acoustic stage. It pairs a zero-latency <strong>16-Tap Stereo ER + 4×4 Householder Scoring Room</strong> (with optional <strong>Partitioned Convolution IR Loader</strong>) with a selectable <strong>8×8 Modulated Hadamard Hall / Dattorro Figure-8 Plate / Bloom Engine</strong>—featuring dual-band <strong>250 Hz LF + 6.5 kHz HF loop damping</strong>, parallel <strong>BPM-synced Stereo Delay</strong>, wet-only <strong>+12st Shimmer</strong>, 4-band adaptive De-Mud, and a <strong>detachable DAW-synced 320-bin Emotion Level Rider</strong>.
       </p>
       <div class="spec-pills">
         <span class="pill">VST3 / AU / Standalone (JUCE 8)</span>
-        <span class="pill">44.1 kHz – 192 kHz Parity</span>
-        <span class="pill">0 Samples Latency</span>
-        <span class="pill gold">6-Stage 2× Polyphase Safety Limiter</span>
-        <span class="pill gold">AudioPlayHead PPQ Sync</span>
+        <span class="pill">Hall / Dattorro Plate / Bloom</span>
+        <span class="pill">250 Hz LF + 6.5 kHz HF Damping</span>
+        <span class="pill">Zero-Latency IR Stage Loader</span>
+        <span class="pill gold">BPM Sync Delay + Shimmer (+12st)</span>
+        <span class="pill gold">Detachable PPQ Curve Window</span>
       </div>
     </div>
     <div class="quickstart-box">
       <h3>60-SECOND QUICK START</h3>
       <ol>
-        <li><strong>Bus vs. Insert:</strong> Place SPACEWEAVE on a stereo FX Return bus with <strong>100% WET BUS</strong> engaged (default), or disable it for direct channel inserts using <strong>INSERT MIX</strong>.</li>
-        <li><strong>Select a Space:</strong> Choose one of the <strong>10 Factory Presets</strong> (01–06 Orchestral, 07–10 Vocal) to load matched Room/Hall geometry and cleanup curves.</li>
-        <li><strong>Seat &amp; Extend:</strong> Use <strong>STAGE ROOM</strong> to anchor dry samples in a physical room, then sweep <strong>ROOM / HALL</strong> and <strong>HALL DECAY</strong> to sculpt the shared tail.</li>
-        <li><strong>Ride the Emotion:</strong> Select an <strong>Emotion Cue</strong> (or automate the 4-Bar Arc) and click <strong>OPEN GRAPH</strong> to sculpt or record phrase-by-phrase wet level rides.</li>
+        <li><strong>Insert vs. Bus:</strong> SPACEWEAVE defaults to <strong>Insert Mode</strong> (35% wet mix + +7 dB calibrated makeup gain) for instant track use; engage <strong>100% WET BUS</strong> when placed on an FX Return send.</li>
+        <li><strong>Choose Topology &amp; Space:</strong> Select one of the <strong>10 Factory Presets</strong> or switch Layer 2 between <strong>HALL</strong>, <strong>PLATE</strong>, and <strong>BLOOM</strong> in the top bar—or click <strong>LOAD IR</strong> to load a custom scoring-stage impulse response.</li>
+        <li><strong>Sculpt Conditioning &amp; Space:</strong> Toggle the bottom bay between <strong>CONDITIONING</strong> (Pre-HPF, Hi-Shelf, De-Ess, Pre-Delay, De-Mud, Lead Duck, Insert Mix) and <strong>SPACE &amp; FX</strong> (HF Damp, LF Decay, Stage Depth, Bloom, Width, Delay Mix, Shimmer).</li>
+        <li><strong>Detachable Emotion Rider:</strong> Pick an <strong>Emotion Cue</strong> and click <strong>OPEN GRAPH</strong> → <strong>DETACH</strong> to float the 320-bin PPQ curve editor onto a second monitor while mixing.</li>
       </ol>
     </div>
   </section>

@@ -7,6 +7,9 @@
 #include "RealtimeFilters.h"
 #include "ModulatedFdnHall.h"
 #include "StageRoomEngine.h"
+#include "DattorroPlateEngine.h"
+#include "CreativeEffectsEngine.h"
+#include "ConvolutionStageEngine.h"
 #include "TimelineCurveEngine.h"
 
 namespace spaceweave
@@ -28,7 +31,16 @@ struct DspParameters
     float hallDamping   = 0.34f;   // 0..0.95 per-preset Hall HF absorption
     float hallModDepth  = 0.65f;   // 0..1.0 per-preset Hall LFO modulation depth
     float stereoWidth   = 1.00f;   // 0..1.0 per-preset stereo width
-    bool  wetBusMode    = true;    // true = 100% wet bus, false = equal-power insert blend
+    float lfDamping     = 0.72f;   // 0.30..1.0 LF decay multiplier (250 Hz loop shelf)
+    float roomDepth     = 0.55f;   // 0..1.0 front-to-back ER-to-Tail Depth
+    float bloomDiff     = 0.62f;   // 0.20..0.85 input diffusion / attack bloom
+    float delayMix      = 0.00f;   // 0..1.0 parallel BPM-synced stereo delay
+    float shimmerAmount = 0.00f;   // 0..1.0 wet-only +12st shimmer layer
+    int   engineMode    = 0;       // 0 = Hall, 1 = Plate, 2 = Bloom
+    int   delaySync     = 2;       // 0=1/16, 1=1/8, 2=1/8D, 3=1/4, 4=1/4D
+    bool  useIrStage    = false;   // true = use loaded convolution IR for Layer 1
+    bool  freeze        = false;   // true = infinite modulated hold on Hall/Plate
+    bool  wetBusMode    = false;   // true = 100% wet bus, false = equal-power insert blend
     bool  bypassed      = false;
     int   emotionCue    = 2;       // 0..5 cue index
 };
@@ -64,7 +76,9 @@ public:
 
         dryBuffer.setSize(2, kControlBlockSize, false, true, true);
         roomBuffer.setSize(2, kControlBlockSize, false, true, true);
+        irRoomBuffer.setSize(2, kControlBlockSize, false, true, true);
         hallBuffer.setSize(2, kControlBlockSize, false, true, true);
+        plateBuffer.setSize(2, kControlBlockSize, false, true, true);
         wetBuffer.setSize(2, kControlBlockSize, false, true, true);
 
         juce::dsp::ProcessSpec stereoSpec { sampleRate, static_cast<juce::uint32>(kControlBlockSize), 2 };
@@ -92,6 +106,14 @@ public:
 
         stageRoom.prepare(sampleRate);
         hallFdn.prepare(sampleRate);
+        plateEngine.prepare(sampleRate);
+        stereoDelay.prepare(sampleRate);
+        shimmerEngine.prepare(sampleRate);
+        convolutionStage.prepare(stereoSpec);
+        wetSideHpf.prepare(sampleRate);
+        wetSideHpf.setCutoff(160.0f, 0.70710678f);
+        inputRollLpCoeff = static_cast<float>(std::exp(-kTwoPi * std::min(15500.0, sampleRate * 0.44) / sampleRate));
+        inputRollState.fill(0.0f);
 
         hpfHzSmooth.reset(sampleRate, 0.015);
         hpfHzSmooth.setCurrentAndTargetValue(340.0f);
@@ -111,6 +133,10 @@ public:
         preDelaySmooth.setCurrentAndTargetValue(0.0f);
         bypassMixSmooth.reset(sampleRate, 0.01);
         bypassMixSmooth.setCurrentAndTargetValue(1.0f);
+        plateXfadeSmooth.reset(sampleRate, 0.030);
+        plateXfadeSmooth.setCurrentAndTargetValue(0.0f);
+        irXfadeSmooth.reset(sampleRate, 0.030);
+        irXfadeSmooth.setCurrentAndTargetValue(0.0f);
 
         deEssAttackCoeff  = calcCoeff(0.002);
         deEssReleaseCoeff = calcCoeff(0.045);
@@ -132,6 +158,12 @@ public:
         preDelayLine.reset();
         stageRoom.reset();
         hallFdn.reset();
+        plateEngine.reset();
+        stereoDelay.reset();
+        shimmerEngine.reset();
+        convolutionStage.reset();
+        wetSideHpf.reset();
+        inputRollState.fill(0.0f);
         deEssEnv = 0.0f;
         duckPowerEnv = 0.0f;
         wetBroadbandPowerEnv = 0.0f;
@@ -175,6 +207,15 @@ public:
         out.hallDamping   = safe(in.hallDamping,   0.34f,  0.0f,  0.95f);
         out.hallModDepth  = safe(in.hallModDepth,  0.68f,  0.0f,  1.0f);
         out.stereoWidth   = safe(in.stereoWidth,   1.00f,  0.0f,  1.0f);
+        out.lfDamping     = safe(in.lfDamping,     0.72f,  0.30f, 1.0f);
+        out.roomDepth     = safe(in.roomDepth,     0.55f,  0.0f,  1.0f);
+        out.bloomDiff     = safe(in.bloomDiff,     0.62f,  0.20f, 0.85f);
+        out.delayMix      = safe(in.delayMix,      0.00f,  0.0f,  1.0f);
+        out.shimmerAmount = safe(in.shimmerAmount, 0.00f,  0.0f,  1.0f);
+        out.engineMode    = juce::jlimit(0, 2, in.engineMode);
+        out.delaySync     = juce::jlimit(0, 4, in.delaySync);
+        out.useIrStage    = in.useIrStage;
+        out.freeze        = in.freeze;
         out.wetBusMode    = in.wetBusMode;
         out.bypassed      = in.bypassed;
         out.emotionCue    = juce::jlimit(0, 5, in.emotionCue);
@@ -321,6 +362,9 @@ public:
             telemetry.deMudGrDb[b].store(0.0f, std::memory_order_relaxed);
     }
 
+    ConvolutionStageEngine& getConvolutionStage() noexcept { return convolutionStage; }
+    const ConvolutionStageEngine& getConvolutionStage() const noexcept { return convolutionStage; }
+
 private:
     struct BlockTelemetry
     {
@@ -360,6 +404,8 @@ private:
         }
 
         rideGainSmooth.setCurrentAndTargetValue(1.0f);
+        plateXfadeSmooth.setCurrentAndTargetValue(p.engineMode == 1 ? 1.0f : 0.0f);
+        irXfadeSmooth.setCurrentAndTargetValue((p.useIrStage && convolutionStage.hasLoadedIr()) ? 1.0f : 0.0f);
         cachedHpfHz = -1.0f;
         cachedHiShelfDb = -999.0f;
     }
@@ -371,7 +417,8 @@ private:
             return false;
         for (float v : deMudPowerEnv)
             if (!std::isfinite(v)) return false;
-        if (!stageRoom.isFinite() || !hallFdn.isFinite())
+        if (!stageRoom.isFinite() || !hallFdn.isFinite() || !plateEngine.isFinite()
+         || !stereoDelay.isFinite() || !shimmerEngine.isFinite())
             return false;
         for (size_t ch = 0; ch < 2; ++ch)
         {
@@ -422,11 +469,26 @@ private:
         const float activeRiderDb = timeline.processRideAtPpq(subPpq, rawRiderDb);
         accum.lastRiderDb = activeRiderDb;
 
-        const float roomRt60  = 0.45f + p.stageRoom * 1.10f;
+        const float roomRt60  = 0.22f + p.stageRoom * 1.33f;
         const float roomWidth = std::clamp(p.stereoWidth * 0.88f, 0.0f, 1.0f);
         const float roomDamp  = std::clamp(p.hallDamping + 0.18f, 0.15f, 0.90f);
-        stageRoom.setParameters(roomRt60, roomDamp, roomWidth);
-        hallFdn.setParameters(p.hallDecay, p.hallDamping, p.hallModDepth, p.stereoWidth);
+        stageRoom.setParameters(roomRt60, roomDamp, roomWidth, p.lfDamping, p.roomDepth);
+
+        plateEngine.setParameters(p.hallDecay, p.hallDamping, p.hallModDepth, p.stereoWidth, p.lfDamping, p.bloomDiff, p.freeze);
+        if (p.engineMode == 2)
+        {
+            hallFdn.setParameters(std::min(6.5f, p.hallDecay * 1.25f),
+                                  std::max(0.08f, p.hallDamping * 0.80f),
+                                  std::min(1.0f, p.hallModDepth * 1.25f),
+                                  p.stereoWidth,
+                                  p.lfDamping,
+                                  std::min(0.85f, p.bloomDiff + 0.15f),
+                                  p.freeze);
+        }
+        else
+        {
+            hallFdn.setParameters(p.hallDecay, p.hallDamping, p.hallModDepth, p.stereoWidth, p.lfDamping, p.bloomDiff, p.freeze);
+        }
 
         hpfHzSmooth.setTargetValue(p.preHpfHz);
         hiShelfDbSmooth.setTargetValue(p.hiShelfDb);
@@ -517,8 +579,17 @@ private:
             // Compensate Hall FDN's implicit ~20 ms internal prime delay onset when preDelay > 0
             const float dHallSamp = std::clamp(dSamp - hallOnsetComp, 0.0f, maxDelayF);
 
-            preDelayLine.pushSample(0, sL);
-            preDelayLine.pushSample(1, sR);
+            // Subtle hardware converter 15.5 kHz soft-roll + asymmetric preamp warmth (480L / EMT character)
+            inputRollState[0] = (1.0f - inputRollLpCoeff) * sL + inputRollLpCoeff * inputRollState[0];
+            inputRollState[1] = (1.0f - inputRollLpCoeff) * sR + inputRollLpCoeff * inputRollState[1];
+            const float wDrive = (p.engineMode != 0) ? 0.045f : 0.025f;
+            const float wL = inputRollState[0];
+            const float wR = inputRollState[1];
+            const float warmL = wL + wDrive * (wL * wL - 0.5f * wL * wL * wL);
+            const float warmR = wR + wDrive * (wR * wR - 0.5f * wR * wR * wR);
+
+            preDelayLine.pushSample(0, warmL);
+            preDelayLine.pushSample(1, warmR);
 
             // Peek Hall tap without advancing read pointer, then pop Room tap advancing pointer
             hallL[i] = preDelayLine.popSample(0, dHallSamp, false);
@@ -527,8 +598,73 @@ private:
             roomR[i] = preDelayLine.popSample(1, dSamp, true);
         }
 
-        stageRoom.processStereo(roomL, roomR, numSamples);
-        hallFdn.processStereo(hallL, hallR, numSamples);
+        // Capture conditioned pre-reverb signal for parallel BPM-synced stereo delay (Tip 36)
+        std::array<float, kControlBlockSize> delayInL {};
+        std::array<float, kControlBlockSize> delayInR {};
+        if (p.delayMix > 1e-4f)
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                delayInL[static_cast<size_t>(i)] = roomL[i];
+                delayInR[static_cast<size_t>(i)] = roomR[i];
+            }
+        }
+
+        // Layer 1: Scoring Stage Room <-> Convolution IR with 30 ms click-free crossfade
+        const bool wantIr = p.useIrStage && convolutionStage.hasLoadedIr();
+        irXfadeSmooth.setTargetValue(wantIr ? 1.0f : 0.0f);
+        const bool irSmoothing = irXfadeSmooth.isSmoothing();
+        if (irSmoothing)
+        {
+            irRoomBuffer.copyFrom(0, 0, roomL, numSamples);
+            irRoomBuffer.copyFrom(1, 0, roomR, numSamples);
+            stageRoom.processStereo(roomL, roomR, numSamples);
+            convolutionStage.processStereo(irRoomBuffer, numSamples);
+            const float* irL = irRoomBuffer.getReadPointer(0);
+            const float* irR = irRoomBuffer.getReadPointer(1);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float gIr = irXfadeSmooth.getNextValue();
+                roomL[i] = roomL[i] * (1.0f - gIr) + irL[i] * gIr;
+                roomR[i] = roomR[i] * (1.0f - gIr) + irR[i] * gIr;
+            }
+        }
+        else if (wantIr)
+        {
+            convolutionStage.processStereo(roomBuffer, numSamples);
+        }
+        else
+        {
+            stageRoom.processStereo(roomL, roomR, numSamples);
+        }
+
+        // Layer 2: Hall / Bloom <-> Dattorro Plate with 30 ms click-free crossfade
+        const bool wantPlate = (p.engineMode == 1);
+        plateXfadeSmooth.setTargetValue(wantPlate ? 1.0f : 0.0f);
+        const bool plateSmoothing = plateXfadeSmooth.isSmoothing();
+        if (plateSmoothing)
+        {
+            plateBuffer.copyFrom(0, 0, hallL, numSamples);
+            plateBuffer.copyFrom(1, 0, hallR, numSamples);
+            hallFdn.processStereo(hallL, hallR, numSamples);
+            float* plL = plateBuffer.getWritePointer(0);
+            float* plR = plateBuffer.getWritePointer(1);
+            plateEngine.processStereo(plL, plR, numSamples);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float gPl = plateXfadeSmooth.getNextValue();
+                hallL[i] = hallL[i] * (1.0f - gPl) + plL[i] * gPl;
+                hallR[i] = hallR[i] * (1.0f - gPl) + plR[i] * gPl;
+            }
+        }
+        else if (wantPlate)
+        {
+            plateEngine.processStereo(hallL, hallR, numSamples);
+        }
+        else
+        {
+            hallFdn.processStereo(hallL, hallR, numSamples);
+        }
 
         const float blendRad = p.roomHallBlend * juce::MathConstants<float>::halfPi;
         const float roomWeight = std::cos(blendRad) * (0.35f + 0.65f * p.stageRoom);
@@ -536,12 +672,30 @@ private:
         roomGainSmooth.setTargetValue(roomWeight);
         hallGainSmooth.setTargetValue(hallWeight);
 
+        // Calibrated +7 dB wet makeup gain to compensate for FDN/Room injection & tap scaling
+        static constexpr float kWetMakeupGain = 2.25f;
         for (int i = 0; i < numSamples; ++i)
         {
-            const float rG = roomGainSmooth.getNextValue();
-            const float hG = hallGainSmooth.getNextValue();
+            const float rG = roomGainSmooth.getNextValue() * kWetMakeupGain;
+            const float hG = hallGainSmooth.getNextValue() * kWetMakeupGain;
             wetL[i] = roomL[i] * rG + hallL[i] * hG;
             wetR[i] = roomR[i] * rG + hallR[i] * hG;
+        }
+
+        // Wet-only +12st Shimmer layer (Tip 37) & parallel BPM-synced Stereo Delay (Tip 36)
+        if (p.shimmerAmount > 1e-4f)
+            shimmerEngine.processStereoAdd(wetL, wetR, numSamples, p.shimmerAmount);
+        if (p.delayMix > 1e-4f)
+            stereoDelay.processStereoAdd(delayInL.data(), delayInR.data(), wetL, wetR,
+                                         numSamples, timeline.getCurrentBpm(), p.delayMix, p.delaySync);
+
+        // Bass Mono-Tightening (< 160 Hz Side HPF) keeps low-end reverb focused & mono-compatible
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float mid  = 0.5f * (wetL[i] + wetR[i]);
+            const float side = wetSideHpf.processSample(0.5f * (wetL[i] - wetR[i]));
+            wetL[i] = mid + side;
+            wetR[i] = mid - side;
         }
 
         static constexpr std::array<float, 4> kBandRelThreshold { 0.36f, 0.32f, 0.28f, 0.24f };
@@ -678,7 +832,9 @@ private:
 
     juce::AudioBuffer<float> dryBuffer;
     juce::AudioBuffer<float> roomBuffer;
+    juce::AudioBuffer<float> irRoomBuffer;
     juce::AudioBuffer<float> hallBuffer;
+    juce::AudioBuffer<float> plateBuffer;
     juce::AudioBuffer<float> wetBuffer;
 
     std::array<TptHighPass, 2> preHpf;
@@ -687,10 +843,17 @@ private:
     std::array<std::array<Tdf2Biquad, 2>, 4> deMudDetector;
     std::array<DcBlocker, 2> wetDcBlocker;
     std::array<Polyphase2xSoftLimiter, 2> safetyLimiter;
+    TptHighPass wetSideHpf;
+    float inputRollLpCoeff = 0.13f;
+    std::array<float, 2> inputRollState {};
 
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Lagrange3rd> preDelayLine { 32768 };
     StageRoomEngine stageRoom;
     ModulatedFdnHall hallFdn;
+    DattorroPlateEngine plateEngine;
+    StereoDelayEngine stereoDelay;
+    ShimmerEngine shimmerEngine;
+    ConvolutionStageEngine convolutionStage;
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> hpfHzSmooth;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> hiShelfDbSmooth;
@@ -701,6 +864,8 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> rideGainSmooth;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> preDelaySmooth;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> bypassMixSmooth;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> plateXfadeSmooth;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> irXfadeSmooth;
 
     float deEssEnv = 0.0f;
     float duckPowerEnv = 0.0f;
